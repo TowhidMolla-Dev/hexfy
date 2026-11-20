@@ -2,12 +2,13 @@
 //! each behind its own switch, off by default. There is no master switch:
 //! Settings › Labs lists every feature as a card with a toggle, under its
 //! group's collapsible header (`Feature::group`). A feature
-//! with its own pane (Meetings, Voice Filter, Playground) joins the sidebar
-//! as a normal item while on and is hidden while off; a behaviour-only
-//! feature (Live text, Live chapters, Vocabulary biasing, Screen vocabulary,
+//! with its own pane (Meetings, Voice Filter, Playground, the Modes editor)
+//! joins the sidebar as a normal item while on and is hidden while off; a behaviour-only
+//! feature (Live text, Live chapters, Vocabulary help, Words on screen,
 //! the rewrite reading the text around the cursor (macOS),
 //! keyboard-language
-//! model switching, mouse shortcuts, pausing the browser, restoring Paste
+//! model switching, mouse shortcuts, pausing the browser, a spoken phrase
+//! that finishes a hands-free dictation, restoring Paste
 //! last dictation's default shortcut, keeping the dictation on the
 //! clipboard, only copying it instead (macOS and Windows), a second
 //! dictation shortcut,
@@ -26,12 +27,13 @@
 //! Gate a feature where its work starts (the worker, thread, or capture
 //! that does it), not only where its UI shows.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
 
 use crate::app_settings::{AppSettings, AppearanceTheme, CapsLockLight, LabsSettings};
 
 mod card;
+mod catalog;
 mod cli;
 mod description;
 mod feature;
@@ -95,518 +97,6 @@ impl Feature {
         self.audience().reaches(crate::dev_build::is_dev_build())
     }
 
-    /// Who the feature is for. Every feature picks one.
-    pub const fn audience(self) -> Audience {
-        match self {
-            // Developer tools: the story browser, and the virtual microphone
-            // (a stable build keeps only its Uninstall while the driver is
-            // installed).
-            Self::VoiceFilter | Self::Playground => Audience::Dev,
-            Self::Meetings
-            | Self::LiveText
-            | Self::FailureNotices
-            | Self::LiveTyping
-            | Self::LiveChapters
-            | Self::VocabularyBiasing
-            | Self::ScreenVocabulary
-            | Self::TerminalPaste
-            | Self::KeyboardModelSwitching
-            | Self::AppModelSwitching
-            | Self::MouseShortcuts
-            | Self::PauseBrowser
-            | Self::ShareShortcut
-            | Self::UnloadIdle
-            | Self::KeepMicrophoneOpen
-            | Self::KeepOnClipboard
-            | Self::CopyOnly
-            | Self::ReturnToApp
-            | Self::SpokenFormatting
-            | Self::FillerWords
-            | Self::CleanUpWithAppleIntelligence
-            | Self::SubtitleExport
-            | Self::SecondDictationShortcut
-            | Self::TerminalPasteShortcut
-            | Self::SmartSpacing
-            | Self::SpokenSymbols
-            | Self::PickerSortFilter
-            | Self::SidedChords
-            | Self::TapOrHold
-            | Self::DoubleTapModifiers
-            | Self::BenchmarkDetails
-            | Self::ParakeetUltra
-            | Self::StandaloneSpecialKeys
-            | Self::HistoryStats
-            | Self::HistoryMultiSelect
-            | Self::RecentDictations
-            | Self::SkipPauses
-            | Self::StopWhenCallEnds
-            | Self::OutputFixes
-            | Self::PickerActiveFirst
-            | Self::ModelInPlace
-            | Self::KQuantModels
-            | Self::PickerDownloaded
-            | Self::SectionKeyAlone
-            | Self::KeepRecordings
-            | Self::SettingsSearch
-            | Self::Appearance
-            | Self::ReleaseNotesLink
-            | Self::HideMenuBarIcon
-            | Self::MovableMeetingCapsules
-            | Self::GnomeClipboardRestore
-            | Self::TypedText
-            | Self::MeetingNotesVocabulary
-            | Self::MeetingFinishedEvent
-            | Self::GnomeMeetingCapsules
-            | Self::Screenshots
-            | Self::FollowLiveTranscript
-            | Self::MoreCallApps
-            | Self::AnnotateReplay
-            | Self::MeetingImport
-            | Self::MeetingDescriptiveFilenames
-            | Self::MeetingNotesFile
-            | Self::ExpireMeetingAudio
-            | Self::NotchIndicator
-            | Self::QuitClosesWindow
-            | Self::GnomeAnnotate
-            | Self::CapsLockDictation
-            | Self::OpenCodeInWsl
-            | Self::ApiProcessing
-            | Self::ApiTimestamps
-            | Self::ApiBrowserAccess
-            | Self::SpeakersOnly
-            | Self::PauseMenu
-            | Self::PrintStart
-            | Self::VoicePrompt
-            | Self::CopyCaptureZip
-            | Self::ShellCompletions
-            | Self::YoloMode
-            | Self::CursorContext
-            | Self::MoreDictationShortcuts => Audience::Everyone,
-        }
-    }
-
-    /// The day it joined Labs, as `yyyymmdd`. Labs marks the newest as New.
-    pub const fn added(self) -> u32 {
-        match self {
-            Self::Meetings
-            | Self::VoiceFilter
-            | Self::Playground
-            | Self::LiveText
-            | Self::LiveChapters
-            | Self::VocabularyBiasing
-            | Self::TerminalPaste
-            | Self::KeyboardModelSwitching
-            | Self::MouseShortcuts
-            | Self::PauseBrowser
-            | Self::ShareShortcut => 20261030,
-            Self::UnloadIdle
-            | Self::KeepOnClipboard
-            | Self::CopyOnly
-            | Self::SpokenFormatting
-            | Self::FillerWords
-            | Self::SubtitleExport
-            | Self::SecondDictationShortcut
-            | Self::SmartSpacing
-            | Self::SpokenSymbols
-            | Self::PickerSortFilter
-            | Self::SidedChords
-            | Self::TapOrHold
-            | Self::BenchmarkDetails => 20261031,
-            Self::ParakeetUltra
-            | Self::StandaloneSpecialKeys
-            | Self::HistoryStats
-            | Self::RecentDictations
-            | Self::SkipPauses => 20261101,
-            Self::StopWhenCallEnds
-            | Self::OutputFixes
-            | Self::PickerActiveFirst
-            | Self::ModelInPlace
-            | Self::PickerDownloaded
-            | Self::SectionKeyAlone
-            | Self::KeepRecordings
-            | Self::HideMenuBarIcon => 20261102,
-            Self::MovableMeetingCapsules
-            | Self::GnomeClipboardRestore
-            | Self::MeetingNotesVocabulary
-            | Self::NotchIndicator => 20261103,
-            Self::MeetingFinishedEvent
-            | Self::GnomeMeetingCapsules
-            | Self::Screenshots
-            | Self::FollowLiveTranscript
-            | Self::AnnotateReplay => 20261104,
-            Self::MoreCallApps | Self::SettingsSearch | Self::MeetingImport => 20261106,
-            Self::LiveTyping
-            | Self::MeetingDescriptiveFilenames
-            | Self::QuitClosesWindow
-            | Self::CapsLockDictation
-            | Self::ExpireMeetingAudio
-            | Self::FailureNotices
-            | Self::TypedText => 20261107,
-            Self::GnomeAnnotate
-            | Self::TerminalPasteShortcut
-            | Self::ReleaseNotesLink
-            | Self::OpenCodeInWsl => 20261108,
-            Self::ApiProcessing
-            | Self::Appearance
-            | Self::DoubleTapModifiers
-            | Self::ReturnToApp
-            | Self::SpeakersOnly
-            | Self::MeetingNotesFile
-            | Self::MoreDictationShortcuts => 20261109,
-            Self::AppModelSwitching
-            | Self::ApiTimestamps
-            | Self::PauseMenu
-            | Self::HistoryMultiSelect => 20261110,
-            Self::KeepMicrophoneOpen | Self::PrintStart => 20261111,
-            Self::ScreenVocabulary
-            | Self::VoicePrompt
-            | Self::CopyCaptureZip
-            | Self::ApiBrowserAccess => 20261112,
-            Self::KQuantModels => 20261113,
-            Self::ShellCompletions
-            | Self::YoloMode
-            | Self::CursorContext
-            | Self::CleanUpWithAppleIntelligence => 20261113,
-        }
-    }
-
-    /// Why turning this feature off is refused now: Parakeet Ultra stays on
-    /// while it is the dictation model, until a switch to another succeeds.
-    pub fn off_refusal(self, settings: &AppSettings) -> Option<&'static str> {
-        (self == Self::ParakeetUltra
-            && settings.transcription.model
-                == crate::transcription::models::TranscriptionModelId::ParakeetUltra)
-            .then_some(
-                "Parakeet Ultra is the dictation model; choose another model before turning it off",
-            )
-    }
-
-    /// The feature `hex settings` key `key` switches (its toggle, or
-    /// Unload when idle's minutes).
-    pub fn for_settings_key(key: &str) -> Option<Self> {
-        if key == "labs.unload_idle_minutes" {
-            return Some(Self::UnloadIdle);
-        }
-        if key == "labs.keep_microphone_open_seconds" {
-            return Some(Self::KeepMicrophoneOpen);
-        }
-        if key == "labs.yolo_mode_seconds" || key == "labs.yolo_mode_apps" {
-            return Some(Self::YoloMode);
-        }
-        if key == "labs.voice_prompt_phrase" {
-            return Some(Self::VoicePrompt);
-        }
-        if key == "labs.caps_lock_light" {
-            return Some(Self::CapsLockDictation);
-        }
-        if key == "labs.appearance_theme" {
-            return Some(Self::Appearance);
-        }
-        if key == "labs.api_browser_origins" {
-            return Some(Self::ApiBrowserAccess);
-        }
-        if key == "capture.replay_hotkey" {
-            return Some(Self::AnnotateReplay);
-        }
-        Self::ALL
-            .into_iter()
-            .find(|feature| feature.settings_key() == key)
-    }
-
-    /// Whether this OS has the feature at all, in any build: one of its
-    /// [`Self::oses`], unless this session or build leaves it out.
-    pub fn on_this_os(self) -> bool {
-        match self {
-            Self::KeyboardModelSwitching => crate::keyboard_input_sources::available(),
-            Self::AnnotateReplay => {
-                #[cfg(hex_capture)]
-                {
-                    crate::capture_host::replay_available()
-                }
-                #[cfg(not(hex_capture))]
-                {
-                    false
-                }
-            }
-            _ => self.oses().contains(&Os::CURRENT),
-        }
-    }
-
-    /// The OSes that have the feature, in the order Hex's website names
-    /// them. Linux's keyboard-language switching needs an X11 session.
-    pub const fn oses(self) -> &'static [Os] {
-        const MACOS: &[Os] = &[Os::Macos];
-        const WINDOWS: &[Os] = &[Os::Windows];
-        const LINUX: &[Os] = &[Os::Linux];
-        const MACOS_WINDOWS: &[Os] = &[Os::Macos, Os::Windows];
-        const MACOS_LINUX: &[Os] = &[Os::Macos, Os::Linux];
-        const WINDOWS_LINUX: &[Os] = &[Os::Windows, Os::Linux];
-        const EVERY: &[Os] = &[Os::Macos, Os::Windows, Os::Linux];
-        match self {
-            Self::Meetings
-            | Self::LiveChapters
-            | Self::SubtitleExport
-            | Self::StopWhenCallEnds
-            | Self::MovableMeetingCapsules
-            | Self::KQuantModels
-            | Self::MeetingImport => MACOS,
-            Self::VoiceFilter => MACOS_LINUX,
-            Self::TerminalPaste | Self::ShareShortcut | Self::OpenCodeInWsl => WINDOWS,
-            Self::SectionKeyAlone => MACOS_LINUX,
-            Self::GnomeClipboardRestore
-            | Self::TypedText
-            | Self::GnomeMeetingCapsules
-            | Self::GnomeAnnotate
-            | Self::LiveTyping => LINUX,
-            Self::StandaloneSpecialKeys | Self::SkipPauses | Self::TerminalPasteShortcut => {
-                WINDOWS_LINUX
-            }
-            Self::MouseShortcuts
-            | Self::PauseBrowser
-            | Self::SmartSpacing
-            | Self::SidedChords
-            | Self::RecentDictations
-            | Self::HideMenuBarIcon
-            | Self::QuitClosesWindow
-            | Self::NotchIndicator
-            | Self::Screenshots
-            | Self::CapsLockDictation
-            | Self::DoubleTapModifiers
-            | Self::PauseMenu
-            | Self::PrintStart
-            | Self::ScreenVocabulary
-            | Self::CursorContext
-            | Self::MoreDictationShortcuts => MACOS,
-            Self::CleanUpWithAppleIntelligence => MACOS,
-            Self::CopyOnly => MACOS_WINDOWS,
-            Self::ReturnToApp => MACOS,
-            Self::TapOrHold => MACOS_LINUX,
-            Self::AppModelSwitching => MACOS_WINDOWS,
-            // Only builds with the capture build option have it.
-            Self::AnnotateReplay => MACOS,
-            Self::Playground
-            | Self::KeyboardModelSwitching
-            | Self::LiveText
-            | Self::FailureNotices
-            | Self::SecondDictationShortcut
-            | Self::VocabularyBiasing
-            | Self::UnloadIdle
-            | Self::KeepMicrophoneOpen
-            | Self::KeepOnClipboard
-            | Self::SpokenFormatting
-            | Self::SpokenSymbols
-            | Self::PickerSortFilter
-            | Self::BenchmarkDetails
-            | Self::ParakeetUltra
-            | Self::HistoryStats
-            | Self::HistoryMultiSelect
-            | Self::OutputFixes
-            | Self::PickerActiveFirst
-            | Self::ModelInPlace
-            | Self::PickerDownloaded
-            | Self::KeepRecordings
-            | Self::MeetingNotesVocabulary
-            | Self::MeetingFinishedEvent
-            | Self::MeetingDescriptiveFilenames
-            | Self::MeetingNotesFile
-            | Self::FollowLiveTranscript
-            | Self::MoreCallApps
-            | Self::ExpireMeetingAudio
-            | Self::SettingsSearch
-            | Self::Appearance
-            | Self::ReleaseNotesLink
-            | Self::FillerWords
-            | Self::ApiProcessing
-            | Self::ApiTimestamps
-            | Self::ApiBrowserAccess
-            | Self::VoicePrompt
-            | Self::CopyCaptureZip
-            | Self::SpeakersOnly
-            | Self::ShellCompletions
-            | Self::YoloMode => EVERY,
-        }
-    }
-
-    /// The name `hex labs on|off` takes.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Meetings => "meetings",
-            Self::VoiceFilter => "voice-filter",
-            Self::Playground => "playground",
-            Self::LiveText => "live-text",
-            Self::FailureNotices => "failure-notices",
-            Self::LiveTyping => "live-typing",
-            Self::LiveChapters => "live-chapters",
-            Self::VocabularyBiasing => "vocabulary-biasing",
-            Self::ScreenVocabulary => "screen-vocabulary",
-            Self::TerminalPaste => "terminal-paste",
-            Self::KeyboardModelSwitching => "keyboard-model-switching",
-            Self::AppModelSwitching => "app-model-switching",
-            Self::MouseShortcuts => "mouse-shortcuts",
-            Self::PauseBrowser => "pause-browser",
-            Self::ShareShortcut => "share-shortcut",
-            Self::UnloadIdle => "unload-idle",
-            Self::KeepMicrophoneOpen => "keep-microphone-open",
-            Self::KeepOnClipboard => "keep-on-clipboard",
-            Self::CopyOnly => "copy-only",
-            Self::ReturnToApp => "return-to-app",
-            Self::SpokenFormatting => "spoken-formatting",
-            Self::FillerWords => "filler-words",
-            Self::CleanUpWithAppleIntelligence => "clean-up-apple-intelligence",
-            Self::SubtitleExport => "subtitle-export",
-            Self::SecondDictationShortcut => "second-dictation-shortcut",
-            Self::TerminalPasteShortcut => "terminal-paste-shortcut",
-            Self::SmartSpacing => "smart-spacing",
-            Self::SpokenSymbols => "spoken-symbols",
-            Self::PickerSortFilter => "picker-sort-filter",
-            Self::SidedChords => "sided-modifier-chords",
-            Self::TapOrHold => "tap-or-hold",
-            Self::DoubleTapModifiers => "double-tap-modifiers",
-            Self::BenchmarkDetails => "benchmark-details",
-            Self::ParakeetUltra => "parakeet-ultra",
-            Self::StandaloneSpecialKeys => "special-keys",
-            Self::HistoryStats => "history-stats",
-            Self::HistoryMultiSelect => "history-multi-select",
-            Self::RecentDictations => "recent-dictations",
-            Self::SkipPauses => "skip-pauses",
-            Self::StopWhenCallEnds => "stop-when-call-ends",
-            Self::OutputFixes => "output-fixes",
-            Self::PickerActiveFirst => "picker-active-first",
-            Self::ModelInPlace => "model-in-place",
-            Self::KQuantModels => "k-quant-models",
-            Self::PickerDownloaded => "picker-downloaded",
-            Self::SectionKeyAlone => "section-key",
-            Self::KeepRecordings => "keep-recordings",
-            Self::SettingsSearch => "settings-search",
-            Self::Appearance => "appearance",
-            Self::ReleaseNotesLink => "release-notes-link",
-            Self::HideMenuBarIcon => "hide-menu-bar-icon",
-            Self::MovableMeetingCapsules => "movable-meeting-capsules",
-            Self::GnomeClipboardRestore => "gnome-clipboard-restore",
-            Self::TypedText => "typed-text",
-            Self::MeetingNotesVocabulary => "meeting-notes-vocabulary",
-            Self::NotchIndicator => "notch-indicator",
-            Self::MeetingFinishedEvent => "meeting-finished-event",
-            Self::GnomeMeetingCapsules => "gnome-meeting-capsules",
-            Self::GnomeAnnotate => "gnome-annotate",
-            Self::Screenshots => "screenshots",
-            Self::FollowLiveTranscript => "follow-live-transcript",
-            Self::MoreCallApps => "more-call-apps",
-            Self::AnnotateReplay => "annotate-replay",
-            Self::MeetingImport => "meeting-import",
-            Self::MeetingDescriptiveFilenames => "meeting-descriptive-filenames",
-            Self::MeetingNotesFile => "meeting-notes-file",
-            Self::QuitClosesWindow => "quit-closes-window",
-            Self::ExpireMeetingAudio => "expire-meeting-audio",
-            Self::CapsLockDictation => "caps-lock-dictation",
-            Self::OpenCodeInWsl => "opencode-in-wsl",
-            Self::ApiProcessing => "api-processing",
-            Self::ApiTimestamps => "api-timestamps",
-            Self::ApiBrowserAccess => "api-browser-access",
-            Self::SpeakersOnly => "speakers-only",
-            Self::PauseMenu => "pause-menu",
-            Self::PrintStart => "print-start",
-            Self::VoicePrompt => "voice-prompt",
-            Self::CopyCaptureZip => "copy-capture-zip",
-            Self::ShellCompletions => "shell-completions",
-            Self::YoloMode => "yolo-mode",
-            Self::CursorContext => "cursor-context",
-            Self::MoreDictationShortcuts => "more-dictation-shortcuts",
-        }
-    }
-
-    /// Its `hex settings` key.
-    pub const fn settings_key(self) -> &'static str {
-        match self {
-            Self::Meetings => "meetings.enabled",
-            Self::VoiceFilter => "experimental.hex_microphone",
-            Self::Playground => "labs.playground",
-            Self::LiveText => "labs.live_text",
-            Self::FailureNotices => "labs.failure_notices",
-            Self::LiveTyping => "labs.live_typing",
-            Self::LiveChapters => "labs.live_chapters",
-            Self::VocabularyBiasing => "labs.vocabulary_biasing",
-            Self::ScreenVocabulary => "labs.screen_vocabulary",
-            Self::TerminalPaste => "paste_with_shift",
-            Self::KeyboardModelSwitching => "keyboard_model_switching.enabled",
-            Self::AppModelSwitching => "labs.app_model_switching",
-            Self::MouseShortcuts => "labs.mouse_shortcuts",
-            Self::PauseBrowser => "pause_browser_media",
-            Self::ShareShortcut => "share_dictation_shortcut",
-            Self::UnloadIdle => "labs.unload_idle",
-            Self::KeepMicrophoneOpen => "labs.keep_microphone_open",
-            Self::KeepOnClipboard => "labs.keep_on_clipboard",
-            Self::CopyOnly => "labs.copy_only",
-            Self::ReturnToApp => "labs.return_to_app",
-            Self::SpokenFormatting => "labs.spoken_formatting",
-            Self::FillerWords => "labs.filler_words",
-            Self::CleanUpWithAppleIntelligence => "labs.clean_up_with_apple_intelligence",
-            Self::SubtitleExport => "labs.subtitle_export",
-            Self::SecondDictationShortcut => "labs.second_dictation_shortcut",
-            Self::TerminalPasteShortcut => "labs.terminal_paste_shortcut",
-            Self::SmartSpacing => "labs.smart_spacing",
-            Self::SpokenSymbols => "labs.spoken_symbols",
-            Self::PickerSortFilter => "labs.picker_sort_filter",
-            Self::SidedChords => "labs.sided_modifier_chords",
-            Self::TapOrHold => "labs.tap_or_hold",
-            Self::DoubleTapModifiers => "labs.double_tap_modifiers",
-            Self::BenchmarkDetails => "labs.benchmark_details",
-            Self::ParakeetUltra => "labs.parakeet_ultra",
-            Self::StandaloneSpecialKeys => "labs.standalone_special_keys",
-            Self::HistoryStats => "labs.history_stats",
-            Self::HistoryMultiSelect => "labs.history_multi_select",
-            Self::RecentDictations => "labs.recent_dictations",
-            Self::SkipPauses => "labs.skip_pauses",
-            Self::StopWhenCallEnds => "labs.stop_when_call_ends",
-            Self::OutputFixes => "labs.output_fixes",
-            Self::PickerActiveFirst => "labs.picker_active_first",
-            Self::ModelInPlace => "labs.model_in_place",
-            Self::KQuantModels => "labs.k_quant_models",
-            Self::PickerDownloaded => "labs.picker_downloaded",
-            Self::SectionKeyAlone => "labs.section_key_alone",
-            Self::KeepRecordings => "labs.keep_recordings",
-            Self::SettingsSearch => "labs.settings_search",
-            Self::Appearance => "labs.appearance",
-            Self::ReleaseNotesLink => "labs.release_notes_link",
-            Self::HideMenuBarIcon => "labs.hide_menu_bar_icon",
-            Self::MovableMeetingCapsules => "labs.movable_meeting_capsules",
-            Self::GnomeClipboardRestore => "labs.gnome_clipboard_restore",
-            Self::TypedText => "labs.typed_text",
-            Self::MeetingNotesVocabulary => "labs.meeting_notes_vocabulary",
-            Self::NotchIndicator => "labs.notch_indicator",
-            Self::MeetingFinishedEvent => "labs.meeting_finished_event",
-            Self::GnomeMeetingCapsules => "labs.gnome_meeting_capsules",
-            Self::GnomeAnnotate => "labs.gnome_annotate",
-            Self::Screenshots => "labs.screenshots",
-            Self::FollowLiveTranscript => "labs.follow_live_transcript",
-            Self::MoreCallApps => "labs.more_call_apps",
-            Self::AnnotateReplay => "labs.annotate_replay",
-            Self::MeetingImport => "labs.meeting_import",
-            Self::MeetingDescriptiveFilenames => "labs.meeting_descriptive_filenames",
-            Self::MeetingNotesFile => "labs.meeting_notes_file",
-            Self::QuitClosesWindow => "labs.quit_closes_window",
-            Self::ExpireMeetingAudio => "labs.expire_meeting_audio",
-            Self::CapsLockDictation => "labs.caps_lock_dictation",
-            Self::OpenCodeInWsl => "labs.opencode_in_wsl",
-            Self::ApiProcessing => "labs.api_processing",
-            Self::ApiTimestamps => "labs.api_timestamps",
-            Self::ApiBrowserAccess => "labs.api_browser_access",
-            Self::SpeakersOnly => "labs.speakers_only",
-            Self::PauseMenu => "labs.pause_menu",
-            Self::PrintStart => "labs.print_start",
-            Self::VoicePrompt => "labs.voice_prompt",
-            Self::CopyCaptureZip => "labs.copy_capture_zip",
-            Self::ShellCompletions => "labs.shell_completions",
-            Self::YoloMode => "labs.yolo_mode",
-            Self::CursorContext => "labs.cursor_context",
-            Self::MoreDictationShortcuts => "labs.more_dictation_shortcuts",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|feature| feature.name() == name)
-    }
-
     /// Whether `settings` turn it on.
     pub fn on(self, settings: &AppSettings) -> bool {
         match self {
@@ -633,7 +123,6 @@ impl Feature {
             Self::SpokenFormatting => settings.labs.spoken_formatting,
             Self::FillerWords => settings.labs.filler_words,
             Self::CleanUpWithAppleIntelligence => settings.labs.clean_up_with_apple_intelligence,
-            Self::SubtitleExport => settings.labs.subtitle_export,
             Self::SecondDictationShortcut => settings.labs.second_dictation_shortcut,
             Self::TerminalPasteShortcut => settings.labs.terminal_paste_shortcut,
             Self::SmartSpacing => settings.labs.smart_spacing,
@@ -646,52 +135,50 @@ impl Feature {
             Self::ParakeetUltra => settings.labs.parakeet_ultra,
             Self::StandaloneSpecialKeys => settings.labs.standalone_special_keys,
             Self::HistoryStats => settings.labs.history_stats,
-            Self::HistoryMultiSelect => settings.labs.history_multi_select,
             Self::RecentDictations => settings.labs.recent_dictations,
             Self::SkipPauses => settings.labs.skip_pauses,
-            Self::StopWhenCallEnds => settings.labs.stop_when_call_ends,
             Self::OutputFixes => settings.labs.output_fixes,
             Self::PickerActiveFirst => settings.labs.picker_active_first,
             Self::ModelInPlace => settings.labs.model_in_place,
             Self::KQuantModels => settings.labs.k_quant_models,
             Self::PickerDownloaded => settings.labs.picker_downloaded,
             Self::SectionKeyAlone => settings.labs.section_key_alone,
+            Self::MicrophoneKeyAlone => settings.labs.microphone_key,
             Self::KeepRecordings => settings.labs.keep_recordings,
-            Self::SettingsSearch => settings.labs.settings_search,
             Self::Appearance => settings.labs.appearance,
             Self::ReleaseNotesLink => settings.labs.release_notes_link,
             Self::HideMenuBarIcon => settings.labs.hide_menu_bar_icon,
-            Self::MovableMeetingCapsules => settings.labs.movable_meeting_capsules,
             Self::GnomeClipboardRestore => settings.labs.gnome_clipboard_restore,
             Self::TypedText => settings.labs.typed_text,
-            Self::MeetingNotesVocabulary => settings.labs.meeting_notes_vocabulary,
             Self::NotchIndicator => settings.labs.notch_indicator,
-            Self::MeetingFinishedEvent => settings.labs.meeting_finished_event,
             Self::GnomeMeetingCapsules => settings.labs.gnome_meeting_capsules,
             Self::GnomeAnnotate => settings.labs.gnome_annotate,
             Self::Screenshots => settings.labs.screenshots,
-            Self::FollowLiveTranscript => settings.labs.follow_live_transcript,
-            Self::MoreCallApps => settings.labs.more_call_apps,
             Self::AnnotateReplay => settings.labs.annotate_replay,
             Self::MeetingImport => settings.labs.meeting_import,
-            Self::MeetingDescriptiveFilenames => settings.labs.meeting_descriptive_filenames,
-            Self::MeetingNotesFile => settings.labs.meeting_notes_file,
             Self::QuitClosesWindow => settings.labs.quit_closes_window,
-            Self::ExpireMeetingAudio => settings.labs.expire_meeting_audio,
             Self::CapsLockDictation => settings.labs.caps_lock_dictation,
             Self::OpenCodeInWsl => settings.labs.opencode_in_wsl,
             Self::ApiProcessing => settings.labs.api_processing,
             Self::ApiTimestamps => settings.labs.api_timestamps,
             Self::ApiBrowserAccess => settings.labs.api_browser_access,
             Self::SpeakersOnly => settings.labs.speakers_only,
+            Self::CalendarMenu => settings.labs.calendar_menu,
+            Self::CalendarSelectAll => settings.labs.calendar_bulk_select,
             Self::PauseMenu => settings.labs.pause_menu,
             Self::PrintStart => settings.labs.print_start,
             Self::VoicePrompt => settings.labs.voice_prompt,
+            Self::StopPhrase => settings.labs.stop_phrase,
+            Self::HoldThroughKeys => settings.labs.hold_through_keys,
             Self::CopyCaptureZip => settings.labs.copy_capture_zip,
+            Self::DropTranscribe => settings.labs.drop_transcribe,
             Self::ShellCompletions => settings.labs.shell_completions,
             Self::YoloMode => settings.labs.yolo_mode,
             Self::CursorContext => settings.labs.cursor_context,
             Self::MoreDictationShortcuts => settings.labs.more_dictation_shortcuts,
+            Self::CopyDictationAudio => settings.labs.copy_dictation_audio,
+            Self::ModesEditor => settings.labs.modes_editor,
+            Self::PasteLastPicker => settings.labs.paste_last_picker,
         }
     }
 
@@ -722,7 +209,6 @@ impl Feature {
             &mut labs.spoken_formatting,
             &mut labs.filler_words,
             &mut labs.clean_up_with_apple_intelligence,
-            &mut labs.subtitle_export,
             &mut labs.second_dictation_shortcut,
             &mut labs.terminal_paste_shortcut,
             &mut labs.smart_spacing,
@@ -735,53 +221,51 @@ impl Feature {
             &mut labs.parakeet_ultra,
             &mut labs.standalone_special_keys,
             &mut labs.history_stats,
-            &mut labs.history_multi_select,
             &mut labs.recent_dictations,
             &mut labs.skip_pauses,
-            &mut labs.stop_when_call_ends,
             &mut labs.output_fixes,
             &mut labs.picker_active_first,
             &mut labs.model_in_place,
             &mut labs.k_quant_models,
             &mut labs.picker_downloaded,
             &mut labs.section_key_alone,
+            &mut labs.microphone_key,
             &mut labs.keep_recordings,
-            &mut labs.settings_search,
             &mut labs.appearance,
             &mut labs.release_notes_link,
             &mut labs.hide_menu_bar_icon,
-            &mut labs.movable_meeting_capsules,
             &mut labs.gnome_clipboard_restore,
             &mut labs.typed_text,
-            &mut labs.meeting_notes_vocabulary,
             &mut labs.notch_indicator,
-            &mut labs.meeting_finished_event,
             &mut labs.gnome_meeting_capsules,
             &mut labs.gnome_annotate,
             &mut labs.screenshots,
-            &mut labs.follow_live_transcript,
-            &mut labs.more_call_apps,
             &mut labs.annotate_replay,
             &mut labs.meeting_import,
-            &mut labs.meeting_descriptive_filenames,
-            &mut labs.meeting_notes_file,
             &mut labs.quit_closes_window,
-            &mut labs.expire_meeting_audio,
             &mut labs.caps_lock_dictation,
             &mut labs.opencode_in_wsl,
             &mut labs.api_processing,
             &mut labs.api_timestamps,
             &mut labs.api_browser_access,
             &mut labs.speakers_only,
+            &mut labs.calendar_menu,
+            &mut labs.calendar_bulk_select,
             &mut labs.app_model_switching,
             &mut labs.pause_menu,
             &mut labs.print_start,
             &mut labs.voice_prompt,
+            &mut labs.stop_phrase,
+            &mut labs.hold_through_keys,
             &mut labs.copy_capture_zip,
+            &mut labs.drop_transcribe,
             &mut labs.shell_completions,
             &mut labs.yolo_mode,
             &mut labs.cursor_context,
             &mut labs.more_dictation_shortcuts,
+            &mut labs.copy_dictation_audio,
+            &mut labs.modes_editor,
+            &mut labs.paste_last_picker,
         ]
     }
 
@@ -817,7 +301,6 @@ impl Feature {
             Self::CleanUpWithAppleIntelligence => {
                 settings.labs.clean_up_with_apple_intelligence = on;
             }
-            Self::SubtitleExport => settings.labs.subtitle_export = on,
             Self::SecondDictationShortcut => settings.labs.second_dictation_shortcut = on,
             Self::TerminalPasteShortcut => settings.labs.terminal_paste_shortcut = on,
             Self::SmartSpacing => settings.labs.smart_spacing = on,
@@ -834,51 +317,48 @@ impl Feature {
             Self::BenchmarkDetails => settings.labs.benchmark_details = on,
             Self::ParakeetUltra => settings.labs.parakeet_ultra = on,
             Self::HistoryStats => settings.labs.history_stats = on,
-            Self::HistoryMultiSelect => settings.labs.history_multi_select = on,
             Self::RecentDictations => settings.labs.recent_dictations = on,
             Self::SkipPauses => settings.labs.skip_pauses = on,
-            Self::StopWhenCallEnds => settings.labs.stop_when_call_ends = on,
             Self::OutputFixes => settings.labs.output_fixes = on,
             Self::PickerActiveFirst => settings.labs.picker_active_first = on,
             Self::ModelInPlace => settings.labs.model_in_place = on,
             Self::KQuantModels => settings.labs.k_quant_models = on,
             Self::PickerDownloaded => settings.labs.picker_downloaded = on,
             Self::KeepRecordings => settings.labs.keep_recordings = on,
-            Self::SettingsSearch => settings.labs.settings_search = on,
             Self::Appearance => settings.labs.appearance = on,
             Self::ReleaseNotesLink => settings.labs.release_notes_link = on,
             Self::HideMenuBarIcon => settings.labs.hide_menu_bar_icon = on,
-            Self::MovableMeetingCapsules => settings.labs.movable_meeting_capsules = on,
             Self::GnomeClipboardRestore => settings.labs.gnome_clipboard_restore = on,
             Self::TypedText => settings.labs.typed_text = on,
-            Self::MeetingNotesVocabulary => settings.labs.meeting_notes_vocabulary = on,
             Self::NotchIndicator => settings.labs.notch_indicator = on,
-            Self::MeetingFinishedEvent => settings.labs.meeting_finished_event = on,
             Self::GnomeMeetingCapsules => settings.labs.gnome_meeting_capsules = on,
             Self::GnomeAnnotate => settings.labs.gnome_annotate = on,
             Self::Screenshots => settings.labs.screenshots = on,
-            Self::FollowLiveTranscript => settings.labs.follow_live_transcript = on,
-            Self::MoreCallApps => settings.labs.more_call_apps = on,
             Self::AnnotateReplay => settings.labs.annotate_replay = on,
             Self::MeetingImport => settings.labs.meeting_import = on,
-            Self::MeetingDescriptiveFilenames => settings.labs.meeting_descriptive_filenames = on,
-            Self::MeetingNotesFile => settings.labs.meeting_notes_file = on,
             Self::QuitClosesWindow => settings.labs.quit_closes_window = on,
-            Self::ExpireMeetingAudio => settings.labs.expire_meeting_audio = on,
             Self::CapsLockDictation => settings.labs.caps_lock_dictation = on,
             Self::OpenCodeInWsl => settings.labs.opencode_in_wsl = on,
             Self::ApiProcessing => settings.labs.api_processing = on,
             Self::ApiTimestamps => settings.labs.api_timestamps = on,
             Self::ApiBrowserAccess => settings.labs.api_browser_access = on,
             Self::SpeakersOnly => settings.labs.speakers_only = on,
+            Self::CalendarMenu => settings.labs.calendar_menu = on,
+            Self::CalendarSelectAll => settings.labs.calendar_bulk_select = on,
             Self::PauseMenu => settings.labs.pause_menu = on,
             Self::PrintStart => settings.labs.print_start = on,
             Self::VoicePrompt => settings.labs.voice_prompt = on,
+            Self::StopPhrase => settings.labs.stop_phrase = on,
+            Self::HoldThroughKeys => settings.labs.hold_through_keys = on,
             Self::CopyCaptureZip => settings.labs.copy_capture_zip = on,
+            Self::DropTranscribe => settings.labs.drop_transcribe = on,
             Self::ShellCompletions => settings.labs.shell_completions = on,
             Self::YoloMode => settings.labs.yolo_mode = on,
             Self::CursorContext => settings.labs.cursor_context = on,
             Self::MoreDictationShortcuts => settings.labs.more_dictation_shortcuts = on,
+            Self::CopyDictationAudio => settings.labs.copy_dictation_audio = on,
+            Self::ModesEditor => settings.labs.modes_editor = on,
+            Self::PasteLastPicker => settings.labs.paste_last_picker = on,
             // Off, no shortcut keeps a key only the feature allows.
             Self::StandaloneSpecialKeys => {
                 settings.labs.standalone_special_keys = on;
@@ -887,6 +367,10 @@ impl Feature {
             Self::SectionKeyAlone => {
                 settings.labs.section_key_alone = on;
                 settings.repair_section_key();
+            }
+            Self::MicrophoneKeyAlone => {
+                settings.labs.microphone_key = on;
+                settings.repair_microphone_key();
             }
         }
     }
@@ -904,7 +388,9 @@ const KEEP_ON_CLIPBOARD: u64 = 1 << 7;
 const COPY_ONLY: u64 = 1 << 8;
 const SPOKEN_FORMATTING: u64 = 1 << 9;
 const FILLER_WORDS: u64 = 1 << 10;
-const SUBTITLE_EXPORT: u64 = 1 << 11;
+/// A key or click joining a held modifier-only shortcut a second or more in
+/// is left to the app in front (macOS and Windows).
+const HOLD_THROUGH_KEYS: u64 = 1 << 11;
 const SMART_SPACING: u64 = 1 << 12;
 const SPOKEN_SYMBOLS: u64 = 1 << 13;
 const SIDED_CHORDS: u64 = 1 << 14;
@@ -913,17 +399,15 @@ const SKIP_PAUSES: u64 = 1 << 16;
 const PARAKEET_ULTRA: u64 = 1 << 17;
 const HISTORY_STATS: u64 = 1 << 18;
 const RECENT_DICTATIONS: u64 = 1 << 19;
-const STOP_WHEN_CALL_ENDS: u64 = 1 << 20;
+// 1 << 20 is free (Yearly stats merged into Dictation stats).
 const KEEP_RECORDINGS: u64 = 1 << 21;
 const HIDE_MENU_BAR_ICON: u64 = 1 << 22;
-const MOVABLE_MEETING_CAPSULES: u64 = 1 << 23;
-// Reuses 1 << 24, Labs › Choose meeting summary model before it became
-// Meetings › Summaries.
-const MORE_CALL_APPS: u64 = 1 << 24;
+// 1 << 23 and 1 << 24 are free (Movable meeting capsules and More call apps
+// graduated).
 const GNOME_CLIPBOARD_RESTORE: u64 = 1 << 25;
-const MEETING_NOTES_VOCABULARY: u64 = 1 << 26;
+// 1 << 26 is free (Vocabulary in meeting notes graduated).
 const NOTCH_INDICATOR: u64 = 1 << 27;
-const MEETING_FINISHED_EVENT: u64 = 1 << 28;
+// 1 << 28 is free (Meeting finished event graduated).
 const GNOME_MEETING_CAPSULES: u64 = 1 << 29;
 const SCREENSHOTS: u64 = 1 << 30;
 const ANNOTATE_REPLAY: u64 = 1 << 31;
@@ -931,17 +415,14 @@ const ANNOTATE_REPLAY: u64 = 1 << 31;
 const MINUTES_SHIFT: u64 = 32;
 const MINUTES_BITS: u32 = 11;
 const MINUTES_MASK: u64 = (1 << MINUTES_BITS) - 1;
-/// Bits 1..31 are full, so this switch sits above the minutes.
+/// This switch sits above the minutes.
 const MEETING_IMPORT: u64 = 1 << (MINUTES_SHIFT + MINUTES_BITS as u64);
 /// The next bit above Import audio's switch, clear of the minutes below it.
 const QUIT_CLOSES_WINDOW: u64 = MEETING_IMPORT << 1;
 /// The next bit above Quit closes Settings, also clear of the minutes below.
-const EXPIRE_MEETING_AUDIO: u64 = QUIT_CLOSES_WINDOW << 1;
-const LIVE_TYPING: u64 = EXPIRE_MEETING_AUDIO << 1;
+const LIVE_TYPING: u64 = QUIT_CLOSES_WINDOW << 1;
 /// The next bit above Live typing's switch.
-const MEETING_DESCRIPTIVE_FILENAMES: u64 = LIVE_TYPING << 1;
-/// The next bit above descriptive meeting file names.
-const FAILURE_NOTICES: u64 = MEETING_DESCRIPTIVE_FILENAMES << 1;
+const FAILURE_NOTICES: u64 = LIVE_TYPING << 1;
 /// The next bit above Failure notices' switch.
 const CAPS_LOCK_DICTATION: u64 = FAILURE_NOTICES << 1;
 /// The next bit above Caps Lock dictation's switch.
@@ -960,33 +441,27 @@ const API_PROCESSING: u64 = OPENCODE_IN_WSL << 1;
 /// The next bit above Process API transcripts' switch: Double-tap accepts a
 /// shortcut without a key (macOS).
 const DOUBLE_TAP_MODIFIERS: u64 = API_PROCESSING << 1;
-/// The next bit above Double-tap on a lone modifier's switch: a dictation
+/// The next bit above Double-tap Option, Command, or Globe's switch: a dictation
 /// pastes into the app its capture started in (macOS).
 const RETURN_TO_APP: u64 = DOUBLE_TAP_MODIFIERS << 1;
 /// The next bit above Return to app's switch: "While dictating" applies only
 /// when the default output is speakers.
 const SPEAKERS_ONLY: u64 = RETURN_TO_APP << 1;
-/// The next bit above Only on speakers' switch: a meeting's transcript and
-/// notes export to their own `<stem>.transcript.md` and `<stem>.notes.md`.
-const MEETING_NOTES_FILE: u64 = SPEAKERS_ONLY << 1;
-/// The next bit above Notes' file: a dictation mode's speech model and
-/// language follow the foreground application (macOS, Windows).
-const APP_MODEL_SWITCHING: u64 = MEETING_NOTES_FILE << 1;
+/// The next bit above Only on speakers' switch: a dictation mode's speech
+/// model and language follow the foreground application (macOS, Windows).
+const APP_MODEL_SWITCHING: u64 = SPEAKERS_ONLY << 1;
 /// The next bit above Switch model with app: the menu bar offers Pause Hex,
 /// and every capture shortcut is inert while paused (macOS).
 const PAUSE_MENU: u64 = APP_MODEL_SWITCHING << 1;
 /// The next bit above Pause from menu bar: the local API's
 /// `timestamps=segment|word` returns native timings.
 const API_TIMESTAMPS: u64 = PAUSE_MENU << 1;
-/// The next bit above API timings: History selects several dictations at
-/// once, to copy or delete them together.
-const HISTORY_MULTI_SELECT: u64 = API_TIMESTAMPS << 1;
-/// The last free bit: with Release microphone while idle on, the microphone
-/// stays open for a while after a capture (Labs › Keep mic open after
-/// dictating). Its window does not fit above the minutes, so it lives in
-/// [`MICROPHONE_LINGER_SECONDS`]. The word is full now, so a new lab needs its
-/// own atomic, as [`PRINT_START`] does.
-const KEEP_MICROPHONE_OPEN: u64 = HISTORY_MULTI_SELECT << 1;
+/// With Release microphone while idle on, the microphone stays open for a
+/// while after a capture (Labs › Keep mic open after dictating). Its window
+/// does not fit above the minutes, so it lives in
+/// [`MICROPHONE_LINGER_SECONDS`]. A new lab can take one of the free bits
+/// below the minutes.
+const KEEP_MICROPHONE_OPEN: u64 = 1 << 60;
 
 /// This process's `labs` switches: unknown until settings load or one is
 /// first read.
@@ -997,14 +472,12 @@ static STATE: AtomicU64 = AtomicU64::new(0);
 /// window itself has no room in the word.
 static MICROPHONE_LINGER_SECONDS: AtomicU64 = AtomicU64::new(0);
 
-/// `hex dictation start --print`'s switch, set beside [`STATE`]: the state
-/// word is full (bit 63 is Keep mic open after dictating), so this lab has its
-/// own atomic, written by [`state`] and [`apply`].
+/// `hex dictation start --print`'s switch, set beside [`STATE`] in its own
+/// atomic, written by [`state`] and [`apply`].
 static PRINT_START: AtomicBool = AtomicBool::new(false);
 
-/// Labs › Screen vocabulary's switch, set beside [`STATE`] like [`PRINT_START`]:
-/// that lab reads the focused window once per dictation and has its own
-/// atomic because the state word is full.
+/// Labs › Words on screen's switch, set beside [`STATE`] like [`PRINT_START`]:
+/// that lab reads the focused window once per dictation.
 static SCREEN_VOCABULARY: AtomicBool = AtomicBool::new(false);
 
 /// Labs › Rewrite reads nearby text's switch, set beside [`STATE`] like
@@ -1012,38 +485,60 @@ static SCREEN_VOCABULARY: AtomicBool = AtomicBool::new(false);
 /// once per dictation, and the state word has no bit for it.
 static CURSOR_CONTEXT: AtomicBool = AtomicBool::new(false);
 
-/// Labs › Voice prompt's switch: the state word is full too, so it has its
-/// own atomic, written by [`state`] and [`apply`].
+/// Labs › Rewrite by voice's switch in its own atomic, written by [`state`] and
+/// [`apply`].
 static VOICE_PROMPT: AtomicBool = AtomicBool::new(false);
 
-/// Labs › Copy captures as a zip's switch, set beside [`STATE`] like
-/// [`PRINT_START`]: a written capture copies as one zip file. The state word
-/// is full, so this lab has its own atomic.
+/// Labs › Stop phrase's switch, set beside [`STATE`] like [`VOICE_PROMPT`]:
+/// the state word is full, so this lab has its own atomic, written by
+/// [`state`] and [`apply`].
+static STOP_PHRASE: AtomicBool = AtomicBool::new(false);
+
+/// Labs › Copy a capture as one file's switch, set beside [`STATE`] like
+/// [`PRINT_START`]: a written capture copies as one zip file.
 static COPY_CAPTURE_ZIP: AtomicBool = AtomicBool::new(false);
 
+/// Labs › Copy dictation audio's switch, set beside [`STATE`] like
+/// [`PRINT_START`]: History and the menu bar or tray put an entry's kept WAV
+/// on the clipboard as a file. The state word is full, so this lab has its
+/// own atomic, written by [`state`] and [`apply`].
+static COPY_DICTATION_AUDIO: AtomicBool = AtomicBool::new(false);
+
 /// Labs › Browser access to the local API's switch, set beside [`STATE`]
-/// like [`PRINT_START`]: the state word is full, so this lab has its own
-/// atomic, written by [`state`] and [`apply`].
+/// like [`PRINT_START`], written by [`state`] and [`apply`].
 static API_BROWSER_ACCESS: AtomicBool = AtomicBool::new(false);
 
 /// Labs › Smaller model files' switch, set beside [`STATE`] like
-/// [`PRINT_START`]: the state word is full, so this lab has its own atomic,
-/// written by [`state`] and [`apply`].
+/// [`PRINT_START`], written by [`state`] and [`apply`].
 static K_QUANT_MODELS: AtomicBool = AtomicBool::new(false);
 
-/// Labs › YOLO mode's minimum hold in seconds, 0 while the lab is
-/// off, set beside [`STATE`] like [`PRINT_START`]: the state word is full, so
-/// this lab has its own atomic, written by [`state`] and [`apply`].
-static YOLO_MODE_SECONDS: AtomicU32 = AtomicU32::new(0);
+/// Labs › Transcribe dropped audio's switch, set beside [`STATE`] like
+/// [`PRINT_START`]: the state word is full, so this lab has its own atomic,
+/// written by [`state`] and [`apply`].
+static DROP_TRANSCRIBE: AtomicBool = AtomicBool::new(false);
 
-/// The apps Labs › YOLO mode sends in (empty: every
-/// app), set beside [`YOLO_MODE_SECONDS`] by [`state`] and [`apply`].
-static YOLO_MODE_APPS: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+/// Labs › Upcoming meetings in menu bar's switch, set beside [`STATE`] like
+/// [`PRINT_START`]: the state word is full, so this lab has its own atomic,
+/// written by [`state`] and [`apply`].
+static CALENDAR_MENU: AtomicBool = AtomicBool::new(false);
+
+/// None while YOLO mode is off; an empty app list sends everywhere.
+static YOLO_MODE_APPS: RwLock<Option<Vec<String>>> = RwLock::new(None);
 
 /// Labs › Clean up with Apple Intelligence's switch, set beside [`STATE`] like
 /// [`PRINT_START`]: the state word is full, so this lab has its own atomic,
 /// written by [`state`] and [`apply`].
 static CLEAN_UP: AtomicBool = AtomicBool::new(false);
+
+/// Labs › Microphone key alone's switch, set beside [`STATE`] like
+/// [`PRINT_START`]: the state word is full, so this lab has its own atomic,
+/// written by [`state`] and [`apply`].
+static MICROPHONE_KEY: AtomicBool = AtomicBool::new(false);
+
+/// Labs › Paste Last picker's switch, set beside [`STATE`] like
+/// [`PRINT_START`]: the state word is full, so this lab has its own atomic,
+/// written by [`state`] and [`apply`].
+static PASTE_LAST_PICKER: AtomicBool = AtomicBool::new(false);
 
 /// The origins Labs › Browser access to the local API allows, set beside
 /// [`API_BROWSER_ACCESS`]: only normalized `scheme://host[:port]` origins,
@@ -1055,6 +550,11 @@ static API_BROWSER_ORIGINS: LazyLock<RwLock<Vec<String>>> =
 /// [`apply`]. An invalid saved phrase reads as the default.
 static VOICE_PROMPT_PHRASE: LazyLock<RwLock<String>> =
     LazyLock::new(|| RwLock::new(crate::dictation::voice_prompt::DEFAULT_PHRASE.to_owned()));
+
+/// The words that finish a hands-free dictation, set beside [`STATE`] by
+/// [`state`] and [`apply`]. An invalid saved phrase reads as the default.
+static STOP_PHRASE_TEXT: LazyLock<RwLock<String>> =
+    LazyLock::new(|| RwLock::new(crate::dictation::stop_phrase::DEFAULT_PHRASE.to_owned()));
 
 fn on(bit: u64) -> bool {
     state() & bit != 0
@@ -1076,12 +576,19 @@ fn state() -> u64 {
                 SCREEN_VOCABULARY.store(screen_vocabulary_enabled(&saved), Ordering::Release);
                 CURSOR_CONTEXT.store(cursor_context_enabled(&saved), Ordering::Release);
                 VOICE_PROMPT.store(voice_prompt_enabled(&saved), Ordering::Release);
+                STOP_PHRASE.store(stop_phrase_enabled(&saved), Ordering::Release);
                 COPY_CAPTURE_ZIP.store(copy_capture_zip_enabled(&saved), Ordering::Release);
+                COPY_DICTATION_AUDIO.store(copy_dictation_audio_enabled(&saved), Ordering::Release);
                 K_QUANT_MODELS.store(k_quant_models_enabled(&saved), Ordering::Release);
+                DROP_TRANSCRIBE.store(drop_transcribe_enabled(&saved), Ordering::Release);
+                CALENDAR_MENU.store(calendar_menu_enabled(&saved), Ordering::Release);
                 store_yolo_mode(&saved);
                 CLEAN_UP.store(clean_up_enabled(&saved), Ordering::Release);
+                MICROPHONE_KEY.store(microphone_key_enabled(&saved), Ordering::Release);
+                PASTE_LAST_PICKER.store(paste_last_picker_enabled(&saved), Ordering::Release);
                 store_api_browser_access(&saved);
                 store_voice_prompt_phrase(&saved.voice_prompt_phrase);
+                store_stop_phrase_text(&saved.stop_phrase_text);
             }
             STATE.load(Ordering::Acquire)
         }
@@ -1102,7 +609,7 @@ fn print_start_enabled(settings: &LabsSettings) -> bool {
     settings.print_start && Feature::PrintStart.shipped() && Feature::PrintStart.managed().is_none()
 }
 
-/// Whether `settings` turn on Labs › Screen vocabulary in this build, before
+/// Whether `settings` turn on Labs › Words on screen in this build, before
 /// its managed lock; the state word has no bit for it.
 fn screen_vocabulary_enabled(settings: &LabsSettings) -> bool {
     settings.screen_vocabulary
@@ -1118,7 +625,7 @@ fn cursor_context_enabled(settings: &LabsSettings) -> bool {
         && Feature::CursorContext.managed().is_none()
 }
 
-/// Whether `settings` turn on Labs › Voice prompt in this build, before its
+/// Whether `settings` turn on Labs › Rewrite by voice in this build, before its
 /// managed lock; the state word has no bit for it.
 fn voice_prompt_enabled(settings: &LabsSettings) -> bool {
     settings.voice_prompt
@@ -1126,7 +633,13 @@ fn voice_prompt_enabled(settings: &LabsSettings) -> bool {
         && Feature::VoicePrompt.managed().is_none()
 }
 
-/// Whether `settings` turn on Labs › Copy captures as a zip in this build,
+/// Whether `settings` turn on Labs › Stop phrase in this build, before its
+/// managed lock; the state word has no bit for it.
+fn stop_phrase_enabled(settings: &LabsSettings) -> bool {
+    settings.stop_phrase && Feature::StopPhrase.shipped() && Feature::StopPhrase.managed().is_none()
+}
+
+/// Whether `settings` turn on Labs › Copy a capture as one file in this build,
 /// before its managed lock; the state word has no bit for it.
 fn copy_capture_zip_enabled(settings: &LabsSettings) -> bool {
     settings.copy_capture_zip
@@ -1142,30 +655,42 @@ fn k_quant_models_enabled(settings: &LabsSettings) -> bool {
         && Feature::KQuantModels.managed().is_none()
 }
 
+/// Whether `settings` turn on Labs › Transcribe dropped audio in this build,
+/// before its managed lock; the state word has no bit for it.
+fn drop_transcribe_enabled(settings: &LabsSettings) -> bool {
+    settings.drop_transcribe
+        && Feature::DropTranscribe.shipped()
+        && Feature::DropTranscribe.managed().is_none()
+}
+
+/// Whether `settings` turn on Labs › Copy dictation audio in this build,
+/// before its managed lock; the state word has no bit for it.
+fn copy_dictation_audio_enabled(settings: &LabsSettings) -> bool {
+    settings.copy_dictation_audio
+        && Feature::CopyDictationAudio.shipped()
+        && Feature::CopyDictationAudio.managed().is_none()
+}
+
+/// Whether `settings` turn on Labs › Upcoming meetings in menu bar in this
+/// build, before its managed lock; the state word has no bit for it.
+fn calendar_menu_enabled(settings: &LabsSettings) -> bool {
+    settings.calendar_menu
+        && Feature::CalendarMenu.shipped()
+        && Feature::CalendarMenu.managed().is_none()
+}
+
 /// Whether `settings` turn on Labs › YOLO mode in this build,
 /// before its managed lock; the state word has no bit for it.
 fn yolo_mode_enabled(settings: &LabsSettings) -> bool {
     settings.yolo_mode && Feature::YoloMode.shipped() && Feature::YoloMode.managed().is_none()
 }
 
-/// Records Labs › YOLO mode's apps, then its hold, so a
-/// gate that sees the hold also sees the apps that go with it.
+/// Publish the switch and its app scope together.
 fn store_yolo_mode(settings: &LabsSettings) {
     *YOLO_MODE_APPS
         .write()
-        .unwrap_or_else(|error| error.into_inner()) = settings.yolo_mode_apps.clone();
-    YOLO_MODE_SECONDS.store(yolo_mode_seconds(settings), Ordering::Release);
-}
-
-/// Labs › YOLO mode's minimum hold in seconds, or 0 while it's off
-/// (or its hold isn't one it offers).
-fn yolo_mode_seconds(settings: &LabsSettings) -> u32 {
-    let seconds = settings.yolo_mode_seconds;
-    if yolo_mode_enabled(settings) && crate::app_settings::YOLO_MODE_SECONDS.contains(&seconds) {
-        seconds
-    } else {
-        0
-    }
+        .unwrap_or_else(|error| error.into_inner()) =
+        yolo_mode_enabled(settings).then(|| settings.yolo_mode_apps.clone());
 }
 
 /// Whether `settings` turn on Labs › Clean up with Apple Intelligence in this
@@ -1174,6 +699,22 @@ fn clean_up_enabled(settings: &LabsSettings) -> bool {
     settings.clean_up_with_apple_intelligence
         && Feature::CleanUpWithAppleIntelligence.shipped()
         && Feature::CleanUpWithAppleIntelligence.managed().is_none()
+}
+
+/// Whether `settings` turn on Labs › Microphone key alone in this build,
+/// before its managed lock; the state word has no bit for it.
+fn microphone_key_enabled(settings: &LabsSettings) -> bool {
+    settings.microphone_key
+        && Feature::MicrophoneKeyAlone.shipped()
+        && Feature::MicrophoneKeyAlone.managed().is_none()
+}
+
+/// Whether `settings` turn on Labs › Paste Last picker in this build, before
+/// its managed lock; the state word has no bit for it.
+fn paste_last_picker_enabled(settings: &LabsSettings) -> bool {
+    settings.paste_last_picker
+        && Feature::PasteLastPicker.shipped()
+        && Feature::PasteLastPicker.managed().is_none()
 }
 
 /// Whether `settings` turn on Labs › Browser access to the local API in this
@@ -1210,6 +751,18 @@ fn store_voice_prompt_phrase(phrase: &str) {
         crate::dictation::voice_prompt::accepted_phrase(phrase);
 }
 
+/// Records the phrase that finishes a hands-free dictation; an invalid value
+/// never turns matching off.
+fn store_stop_phrase_text(phrase: &str) {
+    *STOP_PHRASE_TEXT
+        .write()
+        .unwrap_or_else(|error| error.into_inner()) =
+        crate::dictation::voice_prompt::accepted_phrase_or(
+            phrase,
+            crate::dictation::stop_phrase::DEFAULT_PHRASE,
+        );
+}
+
 /// Whether the main window draws dark: the OS's appearance, unless Labs ›
 /// Appearance is on and names one. Resolved for each view, so System keeps
 /// following the OS live. Overlay windows (the HUD, capsules, live text) keep
@@ -1236,12 +789,19 @@ pub(crate) fn apply(settings: &LabsSettings) {
     SCREEN_VOCABULARY.store(screen_vocabulary_enabled(settings), Ordering::Release);
     CURSOR_CONTEXT.store(cursor_context_enabled(settings), Ordering::Release);
     VOICE_PROMPT.store(voice_prompt_enabled(settings), Ordering::Release);
+    STOP_PHRASE.store(stop_phrase_enabled(settings), Ordering::Release);
     COPY_CAPTURE_ZIP.store(copy_capture_zip_enabled(settings), Ordering::Release);
+    COPY_DICTATION_AUDIO.store(copy_dictation_audio_enabled(settings), Ordering::Release);
     K_QUANT_MODELS.store(k_quant_models_enabled(settings), Ordering::Release);
+    DROP_TRANSCRIBE.store(drop_transcribe_enabled(settings), Ordering::Release);
+    CALENDAR_MENU.store(calendar_menu_enabled(settings), Ordering::Release);
     store_yolo_mode(settings);
     CLEAN_UP.store(clean_up_enabled(settings), Ordering::Release);
+    MICROPHONE_KEY.store(microphone_key_enabled(settings), Ordering::Release);
+    PASTE_LAST_PICKER.store(paste_last_picker_enabled(settings), Ordering::Release);
     store_api_browser_access(settings);
     store_voice_prompt_phrase(&settings.voice_prompt_phrase);
+    store_stop_phrase_text(&settings.stop_phrase_text);
     // Labs › Pause from menu bar: turning it off resumes at once, without
     // waiting for the menu to refresh; the menu row hides itself there.
     crate::shortcut_pause::reconcile(pause_menu());
@@ -1292,11 +852,6 @@ fn encode_where(settings: &LabsSettings, reaches: impl Fn(Feature) -> bool) -> u
             SPOKEN_FORMATTING,
         ),
         (Feature::FillerWords, settings.filler_words, FILLER_WORDS),
-        (
-            Feature::SubtitleExport,
-            settings.subtitle_export,
-            SUBTITLE_EXPORT,
-        ),
         (Feature::SmartSpacing, settings.smart_spacing, SMART_SPACING),
         (
             Feature::SpokenSymbols,
@@ -1321,25 +876,15 @@ fn encode_where(settings: &LabsSettings, reaches: impl Fn(Feature) -> bool) -> u
         ),
         (Feature::HistoryStats, settings.history_stats, HISTORY_STATS),
         (
-            Feature::HistoryMultiSelect,
-            settings.history_multi_select,
-            HISTORY_MULTI_SELECT,
-        ),
-        (
             Feature::RecentDictations,
             settings.recent_dictations,
             RECENT_DICTATIONS,
         ),
         (Feature::SkipPauses, settings.skip_pauses, SKIP_PAUSES),
         (
-            Feature::StopWhenCallEnds,
-            settings.stop_when_call_ends,
-            STOP_WHEN_CALL_ENDS,
-        ),
-        (
-            Feature::MoreCallApps,
-            settings.more_call_apps,
-            MORE_CALL_APPS,
+            Feature::HoldThroughKeys,
+            settings.hold_through_keys,
+            HOLD_THROUGH_KEYS,
         ),
         (
             Feature::KeepRecordings,
@@ -1352,30 +897,15 @@ fn encode_where(settings: &LabsSettings, reaches: impl Fn(Feature) -> bool) -> u
             HIDE_MENU_BAR_ICON,
         ),
         (
-            Feature::MovableMeetingCapsules,
-            settings.movable_meeting_capsules,
-            MOVABLE_MEETING_CAPSULES,
-        ),
-        (
             Feature::GnomeClipboardRestore,
             settings.gnome_clipboard_restore,
             GNOME_CLIPBOARD_RESTORE,
         ),
         (Feature::TypedText, settings.typed_text, TYPED_TEXT),
         (
-            Feature::MeetingNotesVocabulary,
-            settings.meeting_notes_vocabulary,
-            MEETING_NOTES_VOCABULARY,
-        ),
-        (
             Feature::NotchIndicator,
             settings.notch_indicator,
             NOTCH_INDICATOR,
-        ),
-        (
-            Feature::MeetingFinishedEvent,
-            settings.meeting_finished_event,
-            MEETING_FINISHED_EVENT,
         ),
         (
             Feature::AnnotateReplay,
@@ -1386,16 +916,6 @@ fn encode_where(settings: &LabsSettings, reaches: impl Fn(Feature) -> bool) -> u
             Feature::MeetingImport,
             settings.meeting_import,
             MEETING_IMPORT,
-        ),
-        (
-            Feature::MeetingDescriptiveFilenames,
-            settings.meeting_descriptive_filenames,
-            MEETING_DESCRIPTIVE_FILENAMES,
-        ),
-        (
-            Feature::MeetingNotesFile,
-            settings.meeting_notes_file,
-            MEETING_NOTES_FILE,
         ),
         (
             Feature::CapsLockDictation,
@@ -1416,11 +936,6 @@ fn encode_where(settings: &LabsSettings, reaches: impl Fn(Feature) -> bool) -> u
             Feature::QuitClosesWindow,
             settings.quit_closes_window,
             QUIT_CLOSES_WINDOW,
-        ),
-        (
-            Feature::ExpireMeetingAudio,
-            settings.expire_meeting_audio,
-            EXPIRE_MEETING_AUDIO,
         ),
         (
             Feature::ApiProcessing,
@@ -1481,7 +996,8 @@ pub fn log_launch() {
         vocabulary_biasing = vocabulary_biasing(),
         screen_vocabulary = screen_vocabulary(),
         cursor_context = cursor_context(),
-        history_multi_select = history_multi_select(),
+        copy_dictation_audio = copy_dictation_audio(),
+        hold_through_keys = hold_through_keys(),
         "labs"
     );
 }
@@ -1501,6 +1017,10 @@ mod tests {
             .to_string();
         assert!(error.contains("graduated"), "{error}");
         assert_eq!(Feature::from_name("meeting-platform-icons"), None);
+        // Yearly stats is part of Dictation stats now.
+        let error = resolve("yearly-stats", |_| true).unwrap_err().to_string();
+        assert!(error.contains("history-stats"), "{error}");
+        assert_eq!(Feature::from_name("yearly-stats"), None);
     }
 
     #[test]
@@ -1687,6 +1207,31 @@ mod tests {
     }
 
     #[test]
+    fn stop_phrase_is_its_own_atomic_and_carries_its_phrase() {
+        let labs = LabsSettings::default();
+        assert!(!stop_phrase_enabled(&labs));
+        assert_eq!(
+            labs.stop_phrase_text,
+            crate::dictation::stop_phrase::DEFAULT_PHRASE
+        );
+        let on = LabsSettings {
+            stop_phrase: true,
+            ..LabsSettings::default()
+        };
+        assert!(stop_phrase_enabled(&on));
+        assert!(Feature::StopPhrase.on_this_os());
+        assert_eq!(Feature::StopPhrase.added(), 20261116);
+        assert_eq!(Feature::StopPhrase.audience(), Audience::Everyone);
+        assert_eq!(Feature::StopPhrase.group(), Group::Dictation);
+        assert_eq!(Feature::StopPhrase.settings_key(), "labs.stop_phrase");
+        assert_eq!(Feature::StopPhrase.name(), "stop-phrase");
+        assert_eq!(
+            Feature::for_settings_key("labs.stop_phrase_text"),
+            Some(Feature::StopPhrase)
+        );
+    }
+
+    #[test]
     fn the_window_follows_the_os_unless_appearance_forces_it() {
         let labs = LabsSettings::default();
         assert!(window_dark(&labs, true));
@@ -1757,18 +1302,6 @@ mod tests {
     }
 
     #[test]
-    fn subtitle_export_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode(&labs) & SUBTITLE_EXPORT, 0);
-        labs.subtitle_export = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode(&labs);
-        assert_ne!(state & SUBTITLE_EXPORT, 0);
-        assert_eq!(state & FILLER_WORDS, 0);
-        assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
-    }
-
-    #[test]
     fn smart_spacing_is_its_own_bit_and_off_by_default() {
         let mut labs = LabsSettings::default();
         assert_eq!(encode(&labs) & SMART_SPACING, 0);
@@ -1776,7 +1309,6 @@ mod tests {
         labs.unload_idle_minutes = 24 * 60;
         let state = encode(&labs);
         assert_ne!(state & SMART_SPACING, 0);
-        assert_eq!(state & SUBTITLE_EXPORT, 0);
         assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
     }
 
@@ -1835,6 +1367,36 @@ mod tests {
     }
 
     #[test]
+    fn hold_through_keys_is_its_own_bit_and_macos_and_windows_only() {
+        assert_eq!(HOLD_THROUGH_KEYS, 1 << 11);
+        let mut labs = LabsSettings::default();
+        assert_eq!(encode_where(&labs, |_| true) & HOLD_THROUGH_KEYS, 0);
+        labs.hold_through_keys = true;
+        labs.unload_idle_minutes = 24 * 60;
+        let state = encode_where(&labs, |_| true);
+        assert_ne!(state & HOLD_THROUGH_KEYS, 0);
+        assert_eq!(state & SMART_SPACING, 0);
+        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
+        assert_eq!(
+            Feature::HoldThroughKeys.on_this_os(),
+            cfg!(any(target_os = "macos", target_os = "windows"))
+        );
+        assert!(!Feature::HoldThroughKeys.on(&AppSettings::default()));
+        assert_eq!(Feature::HoldThroughKeys.group(), Group::Shortcuts);
+        assert_eq!(Feature::HoldThroughKeys.added(), 20261116);
+        assert_eq!(Feature::HoldThroughKeys.audience(), Audience::Everyone);
+        assert_eq!(
+            Feature::HoldThroughKeys.settings_key(),
+            "labs.hold_through_keys"
+        );
+        assert_eq!(Feature::HoldThroughKeys.name(), "hold-through-keys");
+        assert_eq!(
+            Feature::for_settings_key("labs.hold_through_keys"),
+            Some(Feature::HoldThroughKeys)
+        );
+    }
+
+    #[test]
     fn history_stats_is_its_own_bit_and_off_by_default() {
         let mut labs = LabsSettings::default();
         assert_eq!(encode_where(&labs, |_| true) & HISTORY_STATS, 0);
@@ -1844,28 +1406,6 @@ mod tests {
         assert_ne!(state & HISTORY_STATS, 0);
         assert_eq!(state & PARAKEET_ULTRA, 0);
         assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
-    }
-
-    #[test]
-    fn history_multi_select_is_its_own_bit_and_off_by_default() {
-        assert_eq!(HISTORY_MULTI_SELECT, 1 << 62);
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode_where(&labs, |_| true) & HISTORY_MULTI_SELECT, 0);
-        labs.history_multi_select = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & HISTORY_MULTI_SELECT, 0);
-        assert_eq!(state & HISTORY_STATS, 0);
-        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
-        assert!(Feature::HistoryMultiSelect.on_this_os());
-        assert_eq!(Feature::HistoryMultiSelect.added(), 20261110);
-        assert_eq!(Feature::HistoryMultiSelect.audience(), Audience::Everyone);
-        assert_eq!(Feature::HistoryMultiSelect.group(), Group::History);
-        assert_eq!(
-            Feature::HistoryMultiSelect.settings_key(),
-            "labs.history_multi_select"
-        );
-        assert_eq!(Feature::HistoryMultiSelect.name(), "history-multi-select");
     }
 
     #[test]
@@ -1894,18 +1434,6 @@ mod tests {
     }
 
     #[test]
-    fn stop_when_call_ends_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode_where(&labs, |_| true) & STOP_WHEN_CALL_ENDS, 0);
-        labs.stop_when_call_ends = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & STOP_WHEN_CALL_ENDS, 0);
-        assert_eq!(state & RECENT_DICTATIONS, 0);
-        assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
-    }
-
-    #[test]
     fn keep_recordings_is_its_own_bit_and_off_by_default() {
         let mut labs = LabsSettings::default();
         assert_eq!(encode_where(&labs, |_| true) & KEEP_RECORDINGS, 0);
@@ -1913,7 +1441,6 @@ mod tests {
         labs.unload_idle_minutes = 24 * 60;
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & KEEP_RECORDINGS, 0);
-        assert_eq!(state & STOP_WHEN_CALL_ENDS, 0);
         assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
     }
 
@@ -1951,7 +1478,6 @@ mod tests {
         labs.unload_idle_minutes = 24 * 60;
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & SCREENSHOTS, 0);
-        assert_eq!(state & MEETING_FINISHED_EVENT, 0);
         assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
     }
 
@@ -1963,19 +1489,6 @@ mod tests {
         labs.unload_idle_minutes = 24 * 60;
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & NOTCH_INDICATOR, 0);
-        assert_eq!(state & MEETING_NOTES_VOCABULARY, 0);
-        assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
-    }
-
-    #[test]
-    fn movable_meeting_capsules_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode_where(&labs, |_| true) & MOVABLE_MEETING_CAPSULES, 0);
-        labs.movable_meeting_capsules = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & MOVABLE_MEETING_CAPSULES, 0);
-        assert_eq!(state & HIDE_MENU_BAR_ICON, 0);
         assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
     }
 
@@ -1987,7 +1500,6 @@ mod tests {
         labs.unload_idle_minutes = 24 * 60;
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & GNOME_CLIPBOARD_RESTORE, 0);
-        assert_eq!(state & MEETING_NOTES_VOCABULARY, 0);
         assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
     }
 
@@ -2002,18 +1514,6 @@ mod tests {
         assert_eq!(state & GNOME_CLIPBOARD_RESTORE, 0);
         assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
         assert_eq!(Feature::TypedText.on_this_os(), cfg!(target_os = "linux"));
-    }
-
-    #[test]
-    fn meeting_finished_event_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode_where(&labs, |_| true) & MEETING_FINISHED_EVENT, 0);
-        labs.meeting_finished_event = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & MEETING_FINISHED_EVENT, 0);
-        assert_eq!(state & NOTCH_INDICATOR, 0);
-        assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
     }
 
     #[test]
@@ -2054,18 +1554,6 @@ mod tests {
     }
 
     #[test]
-    fn more_call_apps_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode_where(&labs, |_| true) & MORE_CALL_APPS, 0);
-        labs.more_call_apps = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & MORE_CALL_APPS, 0);
-        assert_eq!(state & STOP_WHEN_CALL_ENDS, 0);
-        assert_eq!(state >> MINUTES_SHIFT, 24 * 60);
-    }
-
-    #[test]
     fn meeting_import_is_its_own_bit_and_off_by_default() {
         let mut labs = LabsSettings::default();
         assert_eq!(encode_where(&labs, |_| true) & MEETING_IMPORT, 0);
@@ -2078,33 +1566,6 @@ mod tests {
     }
 
     #[test]
-    fn meeting_descriptive_filenames_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(
-            encode_where(&labs, |_| true) & MEETING_DESCRIPTIVE_FILENAMES,
-            0
-        );
-        labs.meeting_descriptive_filenames = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & MEETING_DESCRIPTIVE_FILENAMES, 0);
-        assert_eq!(state & LIVE_TYPING, 0);
-        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
-    }
-
-    #[test]
-    fn meeting_notes_file_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode_where(&labs, |_| true) & MEETING_NOTES_FILE, 0);
-        labs.meeting_notes_file = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & MEETING_NOTES_FILE, 0);
-        assert_eq!(state & MEETING_DESCRIPTIVE_FILENAMES, 0);
-        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
-    }
-
-    #[test]
     fn failure_notices_is_its_own_bit_and_off_by_default() {
         let mut labs = LabsSettings::default();
         assert_eq!(encode_where(&labs, |_| true) & FAILURE_NOTICES, 0);
@@ -2112,21 +1573,7 @@ mod tests {
         labs.unload_idle_minutes = 24 * 60;
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & FAILURE_NOTICES, 0);
-        assert_eq!(state & MEETING_DESCRIPTIVE_FILENAMES, 0);
         assert_eq!(state & LIVE_TYPING, 0);
-        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
-    }
-
-    #[test]
-    fn expire_meeting_audio_is_its_own_bit_and_off_by_default() {
-        let mut labs = LabsSettings::default();
-        assert_eq!(encode_where(&labs, |_| true) & EXPIRE_MEETING_AUDIO, 0);
-        labs.expire_meeting_audio = true;
-        labs.unload_idle_minutes = 24 * 60;
-        let state = encode_where(&labs, |_| true);
-        assert_ne!(state & EXPIRE_MEETING_AUDIO, 0);
-        assert_eq!(state & MEETING_IMPORT, 0);
-        assert_eq!(state & QUIT_CLOSES_WINDOW, 0);
         assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
     }
 
@@ -2138,7 +1585,6 @@ mod tests {
         labs.unload_idle_minutes = 24 * 60;
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & CAPS_LOCK_DICTATION, 0);
-        assert_eq!(state & MEETING_DESCRIPTIVE_FILENAMES, 0);
         assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
         assert_eq!(
             Feature::CapsLockDictation.on_this_os(),
@@ -2241,7 +1687,6 @@ mod tests {
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & API_TIMESTAMPS, 0);
         assert_eq!(state & API_PROCESSING, 0);
-        assert_eq!(state & MEETING_NOTES_FILE, 0);
         assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
         assert!(Feature::ApiTimestamps.on_this_os());
         assert_eq!(Feature::ApiTimestamps.added(), 20261110);
@@ -2250,7 +1695,7 @@ mod tests {
 
     #[test]
     fn speakers_only_is_its_own_bit_and_off_by_default() {
-        assert_eq!(SPEAKERS_ONLY, 1 << 57);
+        assert_eq!(SPEAKERS_ONLY, 1 << 55);
         let mut labs = LabsSettings::default();
         assert_eq!(encode_where(&labs, |_| true) & SPEAKERS_ONLY, 0);
         labs.speakers_only = true;
@@ -2269,14 +1714,13 @@ mod tests {
 
     #[test]
     fn pause_menu_is_its_own_bit_and_macos_only() {
-        assert_eq!(PAUSE_MENU, 1 << 60);
+        assert_eq!(PAUSE_MENU, 1 << 57);
         let mut labs = LabsSettings::default();
         assert_eq!(encode_where(&labs, |_| true) & PAUSE_MENU, 0);
         labs.pause_menu = true;
         labs.unload_idle_minutes = 24 * 60;
         let state = encode_where(&labs, |_| true);
         assert_ne!(state & PAUSE_MENU, 0);
-        assert_eq!(state & MEETING_NOTES_FILE, 0);
         assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
         assert_eq!(Feature::PauseMenu.on_this_os(), cfg!(target_os = "macos"));
         assert_eq!(Feature::PauseMenu.added(), 20261110);
@@ -2284,6 +1728,53 @@ mod tests {
         assert_eq!(Feature::PauseMenu.group(), Group::Shortcuts);
         assert_eq!(Feature::PauseMenu.settings_key(), "labs.pause_menu");
         assert_eq!(Feature::PauseMenu.name(), "pause-menu");
+    }
+
+    #[test]
+    fn calendar_menu_is_its_own_switch_and_macos_only() {
+        let mut labs = LabsSettings::default();
+        assert!(!calendar_menu_enabled(&labs));
+        labs.calendar_menu = true;
+        labs.unload_idle_minutes = 24 * 60;
+        assert!(calendar_menu_enabled(&labs));
+        // The state word has no bit for it: the other switches keep theirs.
+        let state = encode_where(&labs, |_| true);
+        assert_eq!(state & PAUSE_MENU, 0);
+        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
+        assert_eq!(
+            Feature::CalendarMenu.on_this_os(),
+            cfg!(target_os = "macos")
+        );
+        assert_eq!(Feature::CalendarMenu.added(), 20261114);
+        assert_eq!(Feature::CalendarMenu.audience(), Audience::Everyone);
+        assert_eq!(Feature::CalendarMenu.group(), Group::Meetings);
+        assert_eq!(Feature::CalendarMenu.settings_key(), "labs.calendar_menu");
+        assert_eq!(Feature::CalendarMenu.name(), "calendar-menu");
+    }
+
+    #[test]
+    fn calendar_select_all_is_its_own_switch_and_macos_only() {
+        let mut settings = AppSettings::default();
+        assert!(!Feature::CalendarSelectAll.on(&settings));
+        settings.labs.calendar_bulk_select = true;
+        settings.labs.unload_idle_minutes = 24 * 60;
+        assert!(Feature::CalendarSelectAll.on(&settings));
+        // The state word has no bit for it: the other switches keep theirs.
+        let state = encode_where(&settings.labs, |_| true);
+        assert_eq!(state & PAUSE_MENU, 0);
+        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
+        assert_eq!(
+            Feature::CalendarSelectAll.on_this_os(),
+            cfg!(target_os = "macos")
+        );
+        assert_eq!(Feature::CalendarSelectAll.added(), 20261118);
+        assert_eq!(Feature::CalendarSelectAll.audience(), Audience::Everyone);
+        assert_eq!(Feature::CalendarSelectAll.group(), Group::Meetings);
+        assert_eq!(
+            Feature::CalendarSelectAll.settings_key(),
+            "labs.calendar_bulk_select"
+        );
+        assert_eq!(Feature::CalendarSelectAll.name(), "calendar-select-all");
     }
 
     #[test]
@@ -2382,6 +1873,35 @@ mod tests {
     }
 
     #[test]
+    fn copy_dictation_audio_is_its_own_switch_and_everywhere() {
+        let mut labs = LabsSettings::default();
+        assert!(!copy_dictation_audio_enabled(&labs));
+        labs.copy_dictation_audio = true;
+        labs.unload_idle_minutes = 24 * 60;
+        assert!(copy_dictation_audio_enabled(&labs));
+        // The state word has no bit for it: the other switches keep theirs.
+        let state = encode_where(&labs, |_| true);
+        assert_eq!(state & KEEP_RECORDINGS, 0);
+        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
+        assert_eq!(
+            Feature::CopyDictationAudio.on_this_os(),
+            cfg!(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "windows"
+            ))
+        );
+        assert_eq!(Feature::CopyDictationAudio.added(), 20261115);
+        assert_eq!(Feature::CopyDictationAudio.audience(), Audience::Everyone);
+        assert_eq!(Feature::CopyDictationAudio.group(), Group::History);
+        assert_eq!(
+            Feature::CopyDictationAudio.settings_key(),
+            "labs.copy_dictation_audio"
+        );
+        assert_eq!(Feature::CopyDictationAudio.name(), "copy-dictation-audio");
+    }
+
+    #[test]
     fn smaller_model_files_is_its_own_switch_and_macos_only() {
         let mut labs = LabsSettings::default();
         assert!(!k_quant_models_enabled(&labs));
@@ -2401,6 +1921,55 @@ mod tests {
         assert_eq!(Feature::KQuantModels.group(), Group::Models);
         assert_eq!(Feature::KQuantModels.settings_key(), "labs.k_quant_models");
         assert_eq!(Feature::KQuantModels.name(), "k-quant-models");
+    }
+
+    #[test]
+    fn paste_last_picker_is_its_own_switch_and_macos_only() {
+        let mut labs = LabsSettings::default();
+        assert!(!paste_last_picker_enabled(&labs));
+        labs.paste_last_picker = true;
+        labs.unload_idle_minutes = 24 * 60;
+        // The state word has no bit for it: the other switches keep theirs.
+        let state = encode_where(&labs, |_| true);
+        assert_eq!(state & KEEP_RECORDINGS, 0);
+        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
+        assert_eq!(
+            Feature::PasteLastPicker.on_this_os(),
+            cfg!(target_os = "macos")
+        );
+        assert_eq!(Feature::PasteLastPicker.added(), 20261119);
+        assert_eq!(Feature::PasteLastPicker.audience(), Audience::Dev);
+        assert_eq!(Feature::PasteLastPicker.group(), Group::History);
+        assert_eq!(
+            Feature::PasteLastPicker.settings_key(),
+            "labs.paste_last_picker"
+        );
+        assert_eq!(Feature::PasteLastPicker.name(), "paste-last-picker");
+    }
+
+    #[test]
+    fn drop_transcribe_is_its_own_switch_and_everywhere() {
+        let mut labs = LabsSettings::default();
+        assert!(!drop_transcribe_enabled(&labs));
+        labs.drop_transcribe = true;
+        labs.unload_idle_minutes = 24 * 60;
+        assert!(drop_transcribe_enabled(&labs));
+        // The state word has no bit for it: the other switches keep theirs.
+        let state = encode_where(&labs, |_| true);
+        assert_eq!(state & PARAKEET_ULTRA, 0);
+        assert_eq!((state >> MINUTES_SHIFT) & MINUTES_MASK, 24 * 60);
+        assert!(
+            Feature::DropTranscribe.on_this_os(),
+            "the window exists on every OS"
+        );
+        assert_eq!(Feature::DropTranscribe.added(), 20261113);
+        assert_eq!(Feature::DropTranscribe.audience(), Audience::Everyone);
+        assert_eq!(Feature::DropTranscribe.group(), Group::Models);
+        assert_eq!(
+            Feature::DropTranscribe.settings_key(),
+            "labs.drop_transcribe"
+        );
+        assert_eq!(Feature::DropTranscribe.name(), "drop-transcribe");
     }
 
     #[test]
@@ -2430,13 +1999,8 @@ mod tests {
         labs.yolo_mode = true;
         labs.unload_idle_minutes = 24 * 60;
         assert!(yolo_mode_enabled(&labs));
-        assert_eq!(yolo_mode_seconds(&labs), 2);
-        labs.yolo_mode_seconds = 5;
-        assert_eq!(yolo_mode_seconds(&labs), 5);
-        labs.yolo_mode_seconds = 4;
-        assert_eq!(yolo_mode_seconds(&labs), 0);
         assert_eq!(
-            Feature::for_settings_key("labs.yolo_mode_seconds"),
+            Feature::for_settings_key("labs.yolo_mode_apps"),
             Some(Feature::YoloMode)
         );
         // The state word has no bit for it: the other switches keep theirs.
@@ -2486,7 +2050,7 @@ mod tests {
     #[test]
     fn retired_switches_are_read_and_ignored() {
         let settings: AppSettings = serde_json::from_str(
-            r#"{"labs": {"enabled": true, "collapsible_meeting_sections": true, "meeting_platform_icons": true, "transcribe_files": true, "restore_shortcut_default": true, "live_text": true}}"#,
+            r#"{"labs": {"enabled": true, "collapsible_meeting_sections": true, "meeting_platform_icons": true, "transcribe_files": true, "restore_shortcut_default": true, "follow_live_transcript": true, "more_call_apps": true, "meeting_notes_vocabulary": true, "meeting_finished_event": true, "subtitle_export": true, "movable_meeting_capsules": true, "live_text": true}}"#,
         )
         .unwrap();
         assert!(settings.labs.live_text);
@@ -2497,5 +2061,15 @@ mod tests {
         assert!(json["labs"].get("meeting_platform_icons").is_none());
         assert!(json["labs"].get("transcribe_files").is_none());
         assert!(json["labs"].get("restore_shortcut_default").is_none());
+        for graduated in [
+            "follow_live_transcript",
+            "more_call_apps",
+            "meeting_notes_vocabulary",
+            "meeting_finished_event",
+            "subtitle_export",
+            "movable_meeting_capsules",
+        ] {
+            assert!(json["labs"].get(graduated).is_none(), "{graduated}");
+        }
     }
 }

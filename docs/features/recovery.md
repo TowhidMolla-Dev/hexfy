@@ -286,6 +286,11 @@ device refuses a stream in its own default format     // #988, Intel Smart Sound
   -> log the refused format (channels, Hz, sample format) // audio/input_format
   -> try the other formats it lists (F32, I16, U16, I32), at most 12
   -> none opens -> the default format's error, with its format, goes to recovery
+device reports no default format at all               // #1845, Windows default input
+  -> log the driver's reason and kind, not just the wrap // audio/input_format
+  -> try the direct WASAPI paths, then the formats it lists
+     (48 kHz, else 44.1 kHz, else the range's top) // unverified on real Windows
+  -> none opens -> the read error, with its cause, goes to recovery
 no input device at all (macOS)
   -> devices whose name can't be read are skipped     // audio::device_name, never Display
   -> bounded recovery; `hex status` listener: "No microphone"
@@ -787,6 +792,38 @@ Check: `a_model_without_room_on_the_gpu_reloads_in_place_once` (swap state
 only). Not observed on a real 2 GB GPU. A second process (another `hex`
 command that loads a model itself) still loads its own copy.
 
+`recover.gpu-oom`: on Linux and Windows a GPU that fails a run out of memory
+(status 7) is not a driver fault, so it is not added to `gpu-failures.json`
+(#1165); the dictation engine still switched to the CPU and must say so
+(#1984).
+
+```ts
+GPU run fails out of memory -> the model reloads on the CPU and carries the failure
+  -> the engine publishes it for this process only     // never gpu-failures.json
+  -> General › Advanced › Speech engine names it: "Hex switched to the CPU
+     because {device} failed during transcription (out of memory). Restart
+     Hex to use the GPU again."
+  -> a later GPU load that works, or Hex restarting -> the note goes away
+     // ggml keeps the failed device for the process, so a restart is the
+     // reliable way back
+```
+Only the model the engine holds publishes the note: the local API's own
+model, model preparation, and a superseded model swap load beside it, and
+their out-of-memory failures are not dictation's.
+Source: `recover_on_cpu` and `out_of_memory` in
+[transcription/local_transcriber.rs](../../src/transcription/local_transcriber.rs),
+`publish_out_of_memory` in [transcription/engine.rs](../../src/transcription/engine.rs),
+and `out_of_memory_failure`/`set_out_of_memory`/`out_of_memory_fallback` in
+[transcription/gpu_health.rs](../../src/transcription/gpu_health.rs); the row in
+[rune_ui/general.rs](../../src/rune_ui/general.rs).
+Check: `an_out_of_memory_fallback_lasts_until_a_gpu_load_works` (state only).
+Proof limit: not observed on a real device loss that surfaced as out of memory,
+and no test of the row itself; the copy names the recorded error, not its cause.
+The other copies' failures are kept out by which call sites publish, not by a
+test: reproducing one needs a GPU and a model.
+A load-time out of memory stays the [`recover.gpu-full`](#degrade-only-the-failing-dependency)
+path, which keeps retrying in place.
+
 `recover.command-pressure`: command recognition is best-effort; dictation
 audio is not.
 
@@ -1107,9 +1144,14 @@ occur.
 ### Slow Paste Consumer
 
 ```ts
-Chromium 155/156 frontmost? type instead (#212); else publish clipboard -> post Paste
-  ├── settle for 100 ms -> allow next output
-  └── schedule restore after 500 ms -> restore only if still owned
+Which insertion?                                       // paste.rs
+├── Chromium 155/156 frontmost -> type instead (#212)
+├── Windows App frontmost -> type one paced key at a time (#1048)
+│       // both skip the paste; Keep dictation on clipboard still writes the
+│       // typed text to the clipboard afterwards
+└── else -> publish clipboard -> post Paste
+    ├── settle for 100 ms -> allow next output
+    └── schedule restore after 500 ms -> restore only if still owned
 target consumes later?                                // no consumption acknowledgment
 
 controlled delayed consumer -> output A -> output B -> restoration

@@ -76,11 +76,11 @@ impl Feature {
             | Self::VoiceFilter
             | Self::HideMenuBarIcon
             | Self::QuitClosesWindow
-            | Self::SettingsSearch
             | Self::Appearance
             | Self::ReleaseNotesLink
             | Self::SpeakersOnly
-            | Self::Playground => Group::Dictation,
+            | Self::Playground
+            | Self::StopPhrase => Group::Dictation,
             Self::SmartSpacing
             | Self::SpokenFormatting
             | Self::SpokenSymbols
@@ -101,25 +101,19 @@ impl Feature {
             | Self::ShellCompletions
             | Self::YoloMode
             | Self::CursorContext
-            | Self::VoicePrompt => Group::Output,
+            | Self::VoicePrompt
+            | Self::ModesEditor => Group::Output,
             Self::KeepRecordings
             | Self::HistoryStats
-            | Self::HistoryMultiSelect
-            | Self::RecentDictations => Group::History,
+            | Self::RecentDictations
+            | Self::CopyDictationAudio
+            | Self::PasteLastPicker => Group::History,
             Self::Meetings
             | Self::LiveChapters
-            | Self::SubtitleExport
-            | Self::StopWhenCallEnds
-            | Self::MovableMeetingCapsules
-            | Self::MeetingNotesVocabulary
-            | Self::MeetingFinishedEvent
-            | Self::FollowLiveTranscript
-            | Self::MoreCallApps
             | Self::GnomeMeetingCapsules
             | Self::MeetingImport
-            | Self::MeetingDescriptiveFilenames
-            | Self::MeetingNotesFile
-            | Self::ExpireMeetingAudio => Group::Meetings,
+            | Self::CalendarMenu
+            | Self::CalendarSelectAll => Group::Meetings,
             Self::Screenshots
             | Self::AnnotateReplay
             | Self::GnomeAnnotate
@@ -133,9 +127,11 @@ impl Feature {
             | Self::DoubleTapModifiers
             | Self::StandaloneSpecialKeys
             | Self::SectionKeyAlone
+            | Self::MicrophoneKeyAlone
             | Self::ShareShortcut
             | Self::CapsLockDictation
-            | Self::PauseMenu => Group::Shortcuts,
+            | Self::PauseMenu
+            | Self::HoldThroughKeys => Group::Shortcuts,
             Self::KeyboardModelSwitching
             | Self::AppModelSwitching
             | Self::UnloadIdle
@@ -145,7 +141,8 @@ impl Feature {
             | Self::ModelInPlace
             | Self::KQuantModels
             | Self::PickerDownloaded
-            | Self::ParakeetUltra => Group::Models,
+            | Self::ParakeetUltra
+            | Self::DropTranscribe => Group::Models,
         }
     }
 }

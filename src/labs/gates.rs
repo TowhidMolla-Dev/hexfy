@@ -56,6 +56,17 @@ pub fn mouse_shortcuts() -> bool {
     on(MOUSE_SHORTCUTS)
 }
 
+/// The microphone (dictation) key in a laptop keyboard's top row may be a
+/// shortcut, alone or with modifiers (macOS; read as the session tap attaches
+/// and by the tap on every press).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn microphone_key() -> bool {
+    // The state word is full: its own atomic, written by `labs::apply`, and
+    // loaded here first in a process that never applied.
+    let _ = state();
+    MICROPHONE_KEY.load(Ordering::Acquire) && Feature::MicrophoneKeyAlone.on_this_os()
+}
+
 /// The mode's OpenCode rewrite is given the text around the cursor as
 /// context, read once as the capture becomes real (macOS; read by the
 /// listener at its hold threshold, its control start, or the released
@@ -76,6 +87,19 @@ pub fn copy_capture_zip() -> bool {
     // `labs::apply`, and loaded here first in a process that never applied.
     let _ = state();
     COPY_CAPTURE_ZIP.load(Ordering::Acquire) && Feature::CopyCaptureZip.on_this_os()
+}
+
+/// A kept dictation recording may be copied from History and the menu bar or
+/// tray as a file on the clipboard (read as each Copy audio runs and each
+/// menu or tray opens). It needs Labs › Keep recordings, which owns every
+/// file; this lab stores none of its own.
+pub fn copy_dictation_audio() -> bool {
+    // The state word has no bit for it: its own atomic, written by
+    // `labs::apply`, and loaded here first in a process that never applied.
+    let _ = state();
+    COPY_DICTATION_AUDIO.load(Ordering::Acquire)
+        && Feature::CopyDictationAudio.on_this_os()
+        && keep_recordings()
 }
 
 /// A pasted dictation stays on the clipboard rather than the previous
@@ -128,12 +152,6 @@ pub fn clean_up() -> bool {
     CLEAN_UP.load(Ordering::Acquire) && Feature::CleanUpWithAppleIntelligence.on_this_os()
 }
 
-/// `hex meetings show --srt|--vtt` may export subtitles (read when the
-/// command starts).
-pub fn subtitle_export() -> bool {
-    on(SUBTITLE_EXPORT)
-}
-
 /// A pasted dictation gets one leading space when the character before the
 /// cursor asks for one (macOS; read as each paste commits).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -164,24 +182,27 @@ pub fn double_tap_modifiers() -> bool {
     on(DOUBLE_TAP_MODIFIERS) && Feature::DoubleTapModifiers.on_this_os()
 }
 
+/// A key or click joining a held modifier-only shortcut a second or more
+/// after it went down is left to the app in front, so the release still
+/// finishes the dictation (macOS and Windows; read by each OS's shortcut
+/// machine as the key or click arrives).
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+pub fn hold_through_keys() -> bool {
+    on(HOLD_THROUGH_KEYS) && Feature::HoldThroughKeys.on_this_os()
+}
+
 /// Parakeet Ultra joins the catalog (read wherever a model is listed,
 /// chosen, or run).
 pub fn parakeet_ultra() -> bool {
     on(PARAKEET_ULTRA)
 }
 
-/// History's summary of retained dictations and `hex history stats` (read
-/// when the History pane reloads and when the command starts).
+/// Labs › Dictation stats: History's summary of retained dictations, the
+/// daily rollup that outlives retention, and `hex history stats` (read as
+/// each entry is recorded, when the History pane reloads, and when the
+/// command starts). Off, the rollup is never written or read.
 pub fn history_stats() -> bool {
     on(HISTORY_STATS)
-}
-
-/// History selects several dictations at once, with Shift, Command (Control
-/// on Windows and Linux), or a drag, and copies or deletes them together.
-/// The window reads the same switch from `settings.labs`, as it reads Keep
-/// recordings; this process's copy is logged at launch with the other labs.
-pub fn history_multi_select() -> bool {
-    on(HISTORY_MULTI_SELECT)
 }
 
 /// The menu bar's Copy Recent Dictation submenu (macOS; read each time the
@@ -196,20 +217,6 @@ pub fn recent_dictations() -> bool {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn skip_pauses() -> bool {
     on(SKIP_PAUSES) && Feature::SkipPauses.on_this_os()
-}
-
-/// A meeting recording Hex started on its own stops once its call app has
-/// left the microphone and gone quiet for a grace period (macOS; read on
-/// each pass of the meeting controller).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn stop_when_call_ends() -> bool {
-    on(STOP_WHEN_CALL_ENDS) && Feature::StopWhenCallEnds.on_this_os()
-}
-
-/// Calls in more apps and on more websites are named and offered (read by
-/// call detection and the window's Detected calls list).
-pub fn more_call_apps() -> bool {
-    on(MORE_CALL_APPS) && Feature::MoreCallApps.on_this_os()
 }
 
 /// A dictation saved to History keeps its 16 kHz audio, and History offers
@@ -231,20 +238,6 @@ pub fn hide_menu_bar_icon() -> bool {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn quit_closes_window() -> bool {
     on(QUIT_CLOSES_WINDOW) && Feature::QuitClosesWindow.on_this_os()
-}
-
-/// The meeting panel capsules (Meeting transcript ready, Recording
-/// automatically, offers, reminders) show in the saved capsule corner and
-/// can be dragged to another (macOS; read each time one shows).
-pub fn movable_meeting_capsules() -> bool {
-    on(MOVABLE_MEETING_CAPSULES) && Feature::MovableMeetingCapsules.on_this_os()
-}
-
-/// Final meeting notes (title and summary) put the vocabulary ahead of the
-/// transcript (every OS with meetings; read at each generation, so
-/// Regenerate summary uses the current list).
-pub fn meeting_notes_vocabulary() -> bool {
-    on(MEETING_NOTES_VOCABULARY) && Feature::MeetingNotesVocabulary.on_this_os()
 }
 
 /// At either visible indicator position, the HUD grows out of the notch on
@@ -285,13 +278,6 @@ pub fn gnome_annotate() -> bool {
     on(GNOME_ANNOTATE) && Feature::GnomeAnnotate.on_this_os()
 }
 
-/// The local API's `GET /meetings/events` serves, and a meeting's final
-/// publication sends, its id (every OS with meetings; read where the route
-/// starts, on each pass of its stream, and at each publication).
-pub fn meeting_finished_event() -> bool {
-    on(MEETING_FINISHED_EVENT) && Feature::MeetingFinishedEvent.on_this_os()
-}
-
 /// The screenshot shortcut takes an area or a window (macOS; read by the
 /// session tap on each key press, so nothing runs while it is off).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -314,20 +300,6 @@ pub fn meeting_import() -> bool {
     on(MEETING_IMPORT) && Feature::MeetingImport.on_this_os()
 }
 
-/// Notes or a user rename rename an exported meeting's Markdown to the
-/// meeting's title, keeping its date and time (read when notes are applied
-/// and when a meeting is renamed).
-pub fn meeting_descriptive_filenames() -> bool {
-    on(MEETING_DESCRIPTIVE_FILENAMES) && Feature::MeetingDescriptiveFilenames.on_this_os()
-}
-
-/// A meeting's transcript exports as `<stem>.transcript.md` and its notes
-/// are written to `<stem>.notes.md` beside it, linking back to the transcript
-/// (read at final export and when notes are written).
-pub fn meeting_notes_file() -> bool {
-    on(MEETING_NOTES_FILE) && Feature::MeetingNotesFile.on_this_os()
-}
-
 /// "While dictating" applies only while the default output is speakers
 /// (read as each dictation or screen capture starts: by the recording
 /// environment on macOS, and by the audio-control worker on Linux and
@@ -343,6 +315,18 @@ pub fn speakers_only() -> bool {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn pause_menu() -> bool {
     on(PAUSE_MENU) && Feature::PauseMenu.on_this_os()
+}
+
+/// The menu bar lists the next calendar meetings, and choosing one with a
+/// call link joins it (macOS; read each time the status item refreshes and
+/// as the menu opens, and by the meeting controller before it reads its
+/// calendar).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn calendar_menu() -> bool {
+    // The state word has no bit for it: its own atomic, written by
+    // `labs::apply`, and loaded here first in a process that never applied.
+    let _ = state();
+    CALENDAR_MENU.load(Ordering::Acquire) && Feature::CalendarMenu.on_this_os()
 }
 
 /// A physical Caps Lock press starts and stops dictation, and its light
@@ -387,6 +371,27 @@ pub(crate) fn voice_prompt_under(policy: crate::policy::Policy) -> bool {
 /// starts, only while [`voice_prompt`] is on).
 pub fn voice_prompt_phrase() -> String {
     VOICE_PROMPT_PHRASE
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+/// Labs › Stop phrase: a spoken phrase at the end of a hands-free dictation
+/// finishes it as if the shortcut were pressed again (read as each hands-free
+/// capture starts). The partials it matches are produced while this or Live
+/// text is on; the HUD's live-text line still needs [`live_text`].
+pub fn stop_phrase() -> bool {
+    // The state word has no bit for it: its own atomic, written by
+    // `labs::apply`, and loaded here first in a process that never applied.
+    let _ = state();
+    STOP_PHRASE.load(Ordering::Acquire) && Feature::StopPhrase.on_this_os()
+}
+
+/// The phrase that finishes a hands-free dictation (read where each OS's
+/// listener matches it, and once more when it fires so its job strips exactly
+/// the words it heard).
+pub fn stop_phrase_text() -> String {
+    STOP_PHRASE_TEXT
         .read()
         .unwrap_or_else(|error| error.into_inner())
         .clone()
@@ -440,27 +445,14 @@ pub fn api_browser_origins() -> Vec<String> {
 /// Q5_K, or Q4_K weights (macOS, where Metal has their kernels; read where an
 /// import's header is checked and where a saved selection loads).
 pub fn k_quant_models() -> bool {
-    // The state word is full, so the switch has its own atomic, loaded here
+    // The switch has its own atomic, loaded here
     // first in a process that never applied its settings.
     let _ = state();
     K_QUANT_MODELS.load(Ordering::Acquire) && Feature::KQuantModels.on_this_os()
 }
 
-/// Labs › YOLO mode: how long a shortcut dictation must be held
-/// for Return to follow its paste, or `None` while the lab is off (read as
-/// each dictation's output is committed).
-pub fn yolo_mode() -> Option<std::time::Duration> {
-    // The state word is full, so the lab has its own atomic, loaded here
-    // first in a process that never applied its settings.
-    let _ = state();
-    let seconds = YOLO_MODE_SECONDS.load(Ordering::Acquire);
-    (seconds > 0 && Feature::YoloMode.on_this_os())
-        .then(|| std::time::Duration::from_secs(u64::from(seconds)))
-}
-
-/// The apps Labs › YOLO mode sends in; empty means
-/// every app.
-pub fn yolo_mode_apps() -> Vec<String> {
+/// The apps YOLO mode sends in (empty: everywhere), or None while off.
+pub fn yolo_mode_apps() -> Option<Vec<String>> {
     let _ = state();
     YOLO_MODE_APPS
         .read()
@@ -468,15 +460,30 @@ pub fn yolo_mode_apps() -> Vec<String> {
         .clone()
 }
 
-/// Finished meetings may drop their WAV tracks on `meetings.audio_retention`
-/// (read by the meeting controller's expiry pass and the window's Settings
-/// row).
-pub fn expire_meeting_audio() -> bool {
-    on(EXPIRE_MEETING_AUDIO) && Feature::ExpireMeetingAudio.on_this_os()
+/// Labs › Paste Last picker: holding Paste Last opens a picker of recent
+/// dictations and annotations, and History lists them together (macOS; read
+/// where the picker, History's unified list, and the cancel-path words start).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn paste_last_picker() -> bool {
+    // The state word is full, so the switch has its own atomic, loaded here
+    // first in a process that never applied its settings.
+    let _ = state();
+    PASTE_LAST_PICKER.load(Ordering::Acquire) && Feature::PasteLastPicker.on_this_os()
+}
+
+/// Labs › Transcribe dropped audio: a file with one of this build's
+/// extensions, dropped on the window, is transcribed in this process and saved
+/// as a text file beside it (read as each drop starts, and by the window's
+/// drop target).
+pub fn drop_transcribe() -> bool {
+    // The state word is full, so the switch has its own atomic, loaded here
+    // first in a process that never applied its settings.
+    let _ = state();
+    DROP_TRANSCRIBE.load(Ordering::Acquire) && Feature::DropTranscribe.on_this_os()
 }
 
 /// How long the speech model may sit unused before the engine unloads it,
-/// while Labs › Unload model when idle is on.
+/// while Labs › Free memory when idle is on.
 pub fn unload_idle() -> Option<std::time::Duration> {
     let state = state();
     (state & UNLOAD_IDLE != 0)

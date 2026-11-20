@@ -82,6 +82,7 @@ impl PendingContext {
             input_revision: None,
             screen_terms: Vec::new(),
             caret_text: None,
+            bundle_name: None,
         }
     }
 }
@@ -261,6 +262,7 @@ mod tests {
     fn only_known_browsers_are_probed() {
         assert!(BROWSER_STEMS.contains(&"msedge"));
         assert!(BROWSER_STEMS.contains(&"helium"));
+        assert!(BROWSER_STEMS.contains(&"zen"));
         assert!(!BROWSER_STEMS.contains(&"code"));
         assert!(BROWSER_STEMS.is_sorted());
     }
