@@ -40,8 +40,8 @@ struct ContentView: View {
     @Binding var openedFromKeyboard: Bool
     @Binding var showSetup: Bool
     @State private var setupMonitor = KeyboardSetupMonitor()
+    @State private var onboardingPage = OnboardingProgress.launchPage
     @State private var practiceText = ""
-    @State private var showReturnAppsEditor = false
     @FocusState private var practiceFocused: Bool
 
     private static let stageWellHeight: CGFloat = 48
@@ -70,6 +70,9 @@ struct ContentView: View {
             if openedFromKeyboard {
                 keyboardHandoffView
                     .transition(.opacity)
+            } else if onboardingPage != nil {
+                OnboardingView(dictation: dictation, monitor: setupMonitor, page: $onboardingPage)
+                    .transition(.opacity)
             } else {
                 standaloneView
                     .transition(.opacity)
@@ -77,6 +80,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .animation(HexMotion.reducedFade, value: openedFromKeyboard)
+        .animation(HexMotion.reducedFade, value: onboardingPage == nil)
     }
 
     private var appStageMode: AppStageMode {
@@ -452,61 +456,22 @@ struct ContentView: View {
             .padding(.horizontal, 16)
             .frame(minHeight: 48)
 
-            rowDivider
-
-            HStack(spacing: 12) {
-                rowTitle("Return to")
-                Spacer(minLength: 8)
-                Menu {
-                    Button {
-                        dictation.setReturnAppID(nil)
-                    } label: {
-                        if dictation.returnAppID == nil {
-                            Label("Swipe back", systemImage: "checkmark")
-                        } else {
-                            Text("Swipe back")
-                        }
-                    }
-
-                    Divider()
-
-                    ForEach(dictation.quickReturnApps) { app in
-                        Button {
-                            dictation.setReturnAppID(app.id)
-                        } label: {
-                            if dictation.returnAppID == app.id {
-                                Label(app.name, systemImage: "checkmark")
-                            } else {
-                                Text(app.name)
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Button("Edit apps…") { showReturnAppsEditor = true }
-                } label: {
-                    menuValueLabel(dictation.selectedReturnApp?.name ?? "Swipe back")
-                }
-            }
-            .sheet(isPresented: $showReturnAppsEditor) {
-                ReturnAppsSheet(
-                    chosen: dictation.quickReturnApps,
-                    onSave: dictation.setQuickReturnApps
-                )
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 48)
+            DictationLanguageRow(dictation: dictation)
 
             rowDivider
 
             Toggle(
                 isOn: Binding(
-                    get: { dictation.allowBluetoothMic },
-                    set: { dictation.setAllowBluetoothMic($0) }
+                    get: { !dictation.allowBluetoothMic },
+                    set: { dictation.setAllowBluetoothMic(!$0) }
                 )
             ) {
-                rowTitle("Bluetooth microphone")
+                VStack(alignment: .leading, spacing: 2) {
+                    rowTitle("Always use iPhone microphone")
+                    Text("Keeps music playing and starts faster")
+                        .font(.system(size: 12))
+                        .foregroundStyle(HexTheme.textMuted)
+                }
             }
             .tint(HexTheme.success)
             .padding(.horizontal, 16)
@@ -523,6 +488,25 @@ struct ContentView: View {
                     rowTitle("Keyboard settings")
                     Spacer()
                     Image(systemName: "arrow.up.right")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(HexTheme.textMuted)
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            rowDivider
+
+            Button {
+                OnboardingProgress.save(.welcome)
+                onboardingPage = .welcome
+            } label: {
+                HStack(spacing: 8) {
+                    rowTitle("Run setup again")
+                    Spacer()
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(HexTheme.textMuted)
                 }
@@ -572,16 +556,7 @@ struct ContentView: View {
             let showFailedRetry = mode == .failed
             let showPreparing = mode == .preparing
             let status = handoffStatusLine
-            let isAutoReturning: Bool = {
-                switch dictation.autoReturnState {
-                case .attempting, .succeeded:
-                    return true
-                case .idle, .swipeFallback:
-                    return false
-                }
-            }()
-            let showReturnChips = (showRecordingControls || dictation.keyboardSessionEnabled) && !isAutoReturning
-            let showHomeSwipeCue = hasHomeIndicator && showReturnChips
+            let showHomeSwipeCue = hasHomeIndicator && (showRecordingControls || dictation.keyboardSessionEnabled)
 
             let handoffWellHeight: CGFloat = 52
             let handoffControlHeight: CGFloat = 38
@@ -738,35 +713,6 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
 
                     Spacer()
-
-                    // Quiet app quick-jump strip comfortably above the bottom gesture zone
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(dictation.quickReturnApps) { app in
-                                let isSelected = dictation.returnAppID == app.id
-                                Button {
-                                    dictation.returnToHostApp(app, remember: true)
-                                } label: {
-                                    Text(app.name)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(isSelected ? HexTheme.textBase : HexTheme.textMuted)
-                                        .padding(.horizontal, 12)
-                                        .frame(height: 32)
-                                        .background(
-                                            Color.white.opacity(isSelected ? 0.15 : 0.075),
-                                            in: Capsule()
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .hexScrollEdgeEffectHidden()
-                    .hexHorizontalEdgeFade(leading: 16, trailing: 20)
-                    .padding(.horizontal, -20)
-                    .padding(.bottom, hasHomeIndicator ? 28 : 12)
-                    .hexControlReveal(showReturnChips, reduceMotion: reduceMotion, scale: 0.97, blur: 2.5)
                 }
                 .frame(maxWidth: 500)
                 .padding(.horizontal, 20)
@@ -791,7 +737,6 @@ struct ContentView: View {
                 }
             }
             .animation(HexMotion.stageAnimation(reduceMotion: reduceMotion), value: mode)
-            .animation(HexMotion.settleAnimation(reduceMotion: reduceMotion), value: showReturnChips)
             .animation(HexMotion.settleAnimation(reduceMotion: reduceMotion), value: showHomeSwipeCue)
         }
         .persistentSystemOverlays(.hidden)
@@ -899,9 +844,6 @@ struct ContentView: View {
     private var handoffStatusLine: String? {
         if let notice = dictation.handoffNotice {
             return notice
-        }
-        if case .attempting(let app) = dictation.autoReturnState {
-            return app.name
         }
         switch dictation.phase {
         case .failed(let message):
