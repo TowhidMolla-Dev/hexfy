@@ -7,7 +7,7 @@ import UIKit
 @MainActor
 @Observable
 final class KeyboardSetupMonitor {
-    static let keyboardBundleID = "com.kitlangton.hex.mobile.keyboard"
+    static let keyboardBundleID = "anomaly.hex.mobile.keyboard"
 
     private let bridge: KeyboardBridge
 
@@ -28,12 +28,21 @@ final class KeyboardSetupMonitor {
     func refresh() {
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "--snap-state"), idx + 1 < args.count {
-            let snapScene = args[idx + 1]
-            if snapScene == "setup" {
+            switch args[idx + 1] {
+            case "setup", "onboarding-try", "onboarding-try-off":
                 keyboardAdded = true
                 fullAccessOn = false
                 microphone = .granted
-            } else {
+            case "onboarding-welcome", "onboarding-allow":
+                keyboardAdded = true
+                fullAccessOn = false
+                microphone = .undetermined
+            case "onboarding-tour":
+                let elapsed = OnboardingFixture.Tour.elapsed
+                keyboardAdded = elapsed >= OnboardingFixture.Tour.keyboardAdded
+                fullAccessOn = elapsed >= OnboardingFixture.Tour.fullAccess
+                microphone = elapsed >= OnboardingFixture.Tour.microphoneAllowed ? .granted : .undetermined
+            default:
                 keyboardAdded = true
                 fullAccessOn = true
                 microphone = .granted
@@ -50,10 +59,11 @@ final class KeyboardSetupMonitor {
         microphone = AVAudioApplication.shared.recordPermission
     }
 
-    func requestMicrophone() {
+    func requestMicrophone(then done: (@MainActor () -> Void)? = nil) {
         AVAudioApplication.requestRecordPermission { _ in
             Task { @MainActor [weak self] in
                 self?.refresh()
+                done?()
             }
         }
     }
@@ -63,6 +73,14 @@ struct KeyboardSetupCard: View {
     @Environment(\.openURL) private var openURL
     @Bindable var dictation: DictationController
     let monitor: KeyboardSetupMonitor
+    @State private var checkText = ""
+    @FocusState private var checkFocused: Bool
+
+    /// iOS only tells Hex about Full Access from inside its keyboard, so until the keyboard
+    /// has run once with it, the app can't tell "on" from "off".
+    private var needsKeyboardCheck: Bool {
+        monitor.keyboardAdded != false && !monitor.fullAccessOn
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -79,7 +97,7 @@ struct KeyboardSetupCard: View {
                 divider
                 row(
                     title: "Allow Full Access",
-                    status: monitor.fullAccessOn ? "On" : "Off",
+                    status: monitor.fullAccessOn ? "On" : needsKeyboardCheck ? "Not checked" : "Off",
                     done: monitor.fullAccessOn
                 )
                 divider
@@ -98,6 +116,22 @@ struct KeyboardSetupCard: View {
                     status: modelStatus,
                     done: dictation.isModelReady
                 )
+            }
+
+            if needsKeyboardCheck {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Already turned it on? Tap the field and switch to Hex with \(Image(systemName: "globe")). Hex can only check Full Access from its keyboard.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(HexTheme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    TextField("Tap here, then switch to Hex", text: $checkText)
+                        .font(.system(size: 15))
+                        .foregroundStyle(HexTheme.textBase)
+                        .focused($checkFocused)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 40)
+                        .background(Color.white.opacity(0.06), in: Capsule())
+                }
             }
 
             if !monitor.keyboardReady || monitor.microphone == .denied {
@@ -121,6 +155,9 @@ struct KeyboardSetupCard: View {
         }
         .padding(16)
         .background(HexTheme.bgBase, in: RoundedRectangle(cornerRadius: HexTheme.cardRadius, style: .continuous))
+        .onChange(of: monitor.fullAccessOn) { _, on in
+            if on { checkFocused = false }
+        }
     }
 
     private var keyboardStatus: String {
@@ -141,7 +178,14 @@ struct KeyboardSetupCard: View {
 
     private var modelStatus: String {
         if dictation.isModelReady {
-            return dictation.engineName
+            // "Norwegian Bokmål · Apple": the language it really transcribes, short enough
+            // for the row.
+            let code = Locale(identifier: dictation.transcriptionLanguageID).language.languageCode?.identifier ?? "en"
+            let language = Locale.current.localizedString(forLanguageCode: code).map {
+                $0.prefix(1).uppercased() + $0.dropFirst()
+            } ?? dictation.transcriptionLanguage
+            let engine = dictation.engineName == "Apple Speech" ? "Apple" : dictation.engineName
+            return "\(language) · \(engine)"
         }
         switch dictation.phase {
         case .preparingModel:

@@ -19,6 +19,7 @@ mod overloads;
 #[cfg(target_os = "macos")]
 pub(crate) mod recording_environment;
 mod recovery;
+pub(crate) mod system_idle;
 mod transport;
 #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
 pub(crate) mod voice_filter;
@@ -616,8 +617,9 @@ impl RecoveringAudioInput {
                 self.after_resolving(now);
             }
             Err(error) => {
+                let error = format!("{error:#}");
                 tracing::warn!(%error, "could not open dictation microphone at startup; retrying");
-                self.outage.get_or_insert(Some(error.to_string()));
+                self.outage.get_or_insert(Some(error));
                 self.recovery.request_stream_recovery(now);
                 self.recovery.failed(now);
             }
@@ -665,6 +667,17 @@ impl RecoveringAudioInput {
         input.route_generation = route_generation();
         input.opener = Arc::new(opener);
         input
+    }
+
+    /// An input that opens into a stream `opener` makes, without naming the
+    /// request: for a test in another module that needs each open to finish
+    /// with a stream of the test's choosing.
+    #[cfg(test)]
+    pub(crate) fn with_stream_opener_for_test(
+        selected_device: Option<&str>,
+        opener: impl Fn() -> Result<Opened> + Send + Sync + 'static,
+    ) -> Self {
+        Self::with_opener_for_test(selected_device, input_route_generation, move |_| opener())
     }
 
     /// An input whose startup open failed, without touching CoreAudio.
@@ -980,7 +993,7 @@ impl RecoveringAudioInput {
         let opener = self.opener.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let result = opener(&request).map_err(|error| error.to_string());
+            let result = opener(&request).map_err(|error| format!("{error:#}"));
             let _ = sender.send((revision, result));
         });
         self.replacement = Some(receiver);
@@ -1354,12 +1367,14 @@ fn open_selected<T>(
             Ok(input) => return Ok(input),
             Err(error) if attempt >= attempts => break error,
             Err(error) => {
+                let error = format!("{error:#}");
                 tracing::debug!(%error, device, attempt, "could not open the selected microphone; retrying");
                 attempt += 1;
                 sleep(SELECTED_MICROPHONE_RETRY_DELAY);
             }
         }
     };
+    let error = format!("{error:#}");
     tracing::debug!(%error, device, "the saved microphone would not open");
     open_default()
 }

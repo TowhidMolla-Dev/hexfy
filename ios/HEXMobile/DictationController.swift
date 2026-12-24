@@ -35,13 +35,6 @@ final class DictationController {
         }
     }
 
-    enum AutoReturnState: Equatable {
-        case idle
-        case attempting(HostApp)
-        case succeeded
-        case swipeFallback
-    }
-
     private struct ActiveCaptureSession {
         let generation: UInt64
         let capture: any ActiveAudioCapture
@@ -50,14 +43,21 @@ final class DictationController {
         let style: DictationStyle
         let usesCleanup: Bool
         let vocabularyTerms: [String]
+        /// Learn how I type's dictation fixes, read at start; empty while it is off.
+        let personalCorrections: [DictationCorrection]
+        /// Custom vocabulary plus the learned fixes' meant words, for Apple Speech.
+        let recognitionHints: [String]
+        /// Whether the keyboard gets the raw transcript to learn from.
+        let sharesHeard: Bool
         let copyToPasteboard: Bool
+        /// The transcriber's language (BCP 47) when the capture started.
+        let language: String
     }
 
     private struct PendingKeyboardHandoff {
         let jobID: String?
         let style: DictationStyle
         let requestedAt: TimeInterval
-        let attemptAutoReturn: Bool
     }
 
     private var transcriber: any LocalTranscribing
@@ -65,12 +65,13 @@ final class DictationController {
     private let cleaner: (any TranscriptCleaning)?
     private let cleanupSettings: AppleIntelligenceCleanupSettings
     private let customVocabularySettings: CustomVocabularySettings
+    private let typingJournalSettings: TypingJournalSettings
+    private let learnedDictationCorrections: @MainActor () -> [DictationCorrection]
     private let audio: any AudioManaging
     private let keyboardBridge: KeyboardBridge
     private let fileManager: FileManager
     private let now: () -> TimeInterval
     private let liveActivity = LiveActivityCoordinator()
-    private var defaultURLOpener: @MainActor (URL) async -> Bool
 
     private var jobGeneration: UInt64 = 0
     private var modelPrepGeneration: UInt64 = 0
@@ -78,7 +79,6 @@ final class DictationController {
     private var meterTask: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
     private var keyboardSessionTask: Task<Void, Never>?
-    private var autoReturnFallbackTask: Task<Void, Never>?
 
     private var lastKeyboardCommandID: String?
     private var lastHandledLaunchJobID: String?
@@ -86,6 +86,9 @@ final class DictationController {
     private var keyboardResultID: String?
     private var keyboardResultExpiresAt: TimeInterval?
     private var keyboardResult: String?
+    private var keyboardResultHeard: String?
+    /// Record typing logs: each step of the result, for the keyboard's log; nil while off.
+    private var keyboardResultStages: DictationStages?
     private var keyboardMessage: String?
     private var pendingHandoff: PendingKeyboardHandoff?
     private var keyboardSessionExpiresAt: TimeInterval = 0
@@ -126,13 +129,17 @@ final class DictationController {
     @ObservationIgnored private var lastPublishedSnapshotAt: TimeInterval = -100
     private(set) var warmDuration: WarmSessionDuration
     private(set) var style: DictationStyle
-    private(set) var returnAppID: String?
-    private(set) var quickReturnApps: [HostApp]
     private(set) var allowBluetoothMic: Bool
-    private(set) var autoReturnState: AutoReturnState = .idle
     private(set) var handoffNotice: String?
     private(set) var engineName = "Local speech"
     private(set) var transcriptionLanguage = "English"
+    /// The BCP 47 identifier of `transcriptionLanguage`, for the steps that depend on it.
+    private(set) var transcriptionLanguageID = "en-US"
+    /// Settings › Dictation language: a BCP 47 identifier, or nil for Automatic.
+    private(set) var dictationLanguage: String?
+    /// A language change made while busy, applied once the dictation in flight is done.
+    private var pendingLanguagePreparation = false
+    private let languageSettings: LanguageSettings
     private(set) var modelPreparation = ModelPreparationProgress(
         fractionCompleted: 0,
         detail: "Checking model files"
@@ -146,10 +153,12 @@ final class DictationController {
         fileManager: FileManager = .default,
         now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
         autoPrepareOnInit: Bool = true,
-        urlOpener: (@MainActor (URL) async -> Bool)? = nil,
         cleaner: (any TranscriptCleaning)? = nil,
         cleanupSettings: AppleIntelligenceCleanupSettings = AppleIntelligenceCleanupSettings(),
-        customVocabularySettings: CustomVocabularySettings = CustomVocabularySettings()
+        customVocabularySettings: CustomVocabularySettings = CustomVocabularySettings(),
+        typingJournalSettings: TypingJournalSettings = TypingJournalSettings(),
+        learnedDictationCorrections: (@MainActor () -> [DictationCorrection])? = nil,
+        languageSettings: LanguageSettings = LanguageSettings()
     ) {
         let resolvedBridge = keyboardBridge ?? KeyboardBridge()
         let resolvedAudio = audio ?? SystemAudioManager()
@@ -162,16 +171,17 @@ final class DictationController {
         self.cleaner = cleaner
         self.cleanupSettings = cleanupSettings
         self.customVocabularySettings = customVocabularySettings
+        self.typingJournalSettings = typingJournalSettings
+        self.learnedDictationCorrections = learnedDictationCorrections ?? {
+            TypingJournal.storedDictationCorrections(settings: typingJournalSettings)
+        }
         self.fileManager = fileManager
         self.now = now
+        self.languageSettings = languageSettings
+        self.dictationLanguage = languageSettings.dictationLanguage
         self.warmDuration = resolvedBridge.warmDuration
         self.style = resolvedBridge.style
-        self.returnAppID = resolvedBridge.returnAppID
-        self.quickReturnApps = resolvedBridge.quickReturnApps
         self.allowBluetoothMic = resolvedBridge.allowBluetoothMic
-        self.defaultURLOpener = urlOpener ?? { url in
-            await UIApplication.shared.open(url)
-        }
 
         let hasCachedModel = ParakeetTranscriber.hasCachedModel
         resolvedBridge.publish(.offline)
@@ -179,6 +189,10 @@ final class DictationController {
 
         wireAudioCallbacks()
         wireSystemIntentBus()
+        if autoPrepareOnInit {
+            // At launch no dictation is running, so any Hex Live Activity is left over.
+            liveActivity.endImmediately()
+        }
 
         if Self.applyLaunchFixtureIfPresent(to: self) {
             return
@@ -188,10 +202,11 @@ final class DictationController {
             if hasCachedModel {
                 engineName = "Parakeet V2"
                 prepareModel()
-            } else if #available(iOS 26.0, *), AppleSpeechTranscriber.isAvailable {
+            } else if #available(iOS 26.0, *) {
                 Task { [weak self] in
                     guard let self else { return }
-                    if await AppleSpeechTranscriber.preferredLocale() != nil {
+                    if let language = await AppleSpeechTranscriber.preferredLanguage(),
+                       AppleSpeechTranscriber.shouldUse(language) {
                         self.engineName = "Apple Speech"
                         self.prepareModel()
                     } else {
@@ -204,10 +219,6 @@ final class DictationController {
 
     var isRecording: Bool {
         phase == .recording
-    }
-
-    var selectedReturnApp: HostApp? {
-        HostAppCatalog.app(for: returnAppID)
     }
 
     var primaryTitle: String {
@@ -250,9 +261,11 @@ final class DictationController {
         if duration == .off {
             if keyboardSessionEnabled {
                 endWarmSession()
+            } else {
+                endStaleLiveActivities()
             }
         } else if !keyboardSessionEnabled {
-            requestWarmSession(attemptAutoReturn: false)
+            requestWarmSession()
         }
     }
 
@@ -261,18 +274,41 @@ final class DictationController {
         keyboardBridge.style = newStyle
     }
 
-    func setReturnAppID(_ id: String?) {
-        let normalized = (id?.isEmpty == true) ? nil : id
-        returnAppID = normalized
-        keyboardBridge.returnAppID = normalized
+    /// Settings › Dictation language. Prepares the new language's model now, or once the
+    /// dictation in flight is done.
+    func setDictationLanguage(_ identifier: String?) {
+        let normalized = (identifier?.isEmpty == true) ? nil : identifier
+        guard normalized != dictationLanguage else { return }
+        languageSettings.chooseDictationLanguage(normalized)
+        applyDictationLanguage(normalized)
     }
 
-    /// Unticking the saved return app also forgets it, so the ↩ chip only ever names an app in the list.
-    func setQuickReturnApps(_ apps: [HostApp]) {
-        quickReturnApps = apps
-        keyboardBridge.quickReturnApps = apps
-        if let returnAppID, !apps.contains(where: { $0.id == returnAppID }) {
-            setReturnAppID(nil)
+    /// Picks up a language the keyboard switched to in the App Group.
+    func followDictationLanguageSetting() {
+        let stored = languageSettings.dictationLanguage
+        guard stored != dictationLanguage else { return }
+        applyDictationLanguage(stored)
+    }
+
+    private func applyDictationLanguage(_ identifier: String?) {
+        dictationLanguage = identifier
+        switch phase {
+        case .recording, .transcribing, .requestingPermission:
+            pendingLanguagePreparation = true
+        case .modelRequired, .preparingModel, .ready, .failed:
+            prepareModel()
+        }
+    }
+
+    /// Runs a language change that waited for the dictation in flight.
+    private func prepareDeferredLanguageIfNeeded() {
+        guard pendingLanguagePreparation else { return }
+        switch phase {
+        case .ready, .failed, .modelRequired:
+            pendingLanguagePreparation = false
+            prepareModel()
+        case .recording, .transcribing, .requestingPermission, .preparingModel:
+            break
         }
     }
 
@@ -325,6 +361,7 @@ final class DictationController {
         }
         restoreAudioAfterCapture()
         publishKeyboardSnapshot()
+        prepareDeferredLanguageIfNeeded()
     }
 
     func clearTranscript() {
@@ -345,7 +382,7 @@ final class DictationController {
             if warmDuration == .off {
                 setWarmDuration(.fifteenMinutes)
             }
-            requestWarmSession(attemptAutoReturn: false)
+            requestWarmSession()
         }
     }
 
@@ -380,37 +417,26 @@ final class DictationController {
         if phase != .recording {
             audio.deactivateSession()
         }
+        endStaleLiveActivities()
 
         publishKeyboardSnapshot()
     }
 
-    func noteSceneDidEnterBackground() {
-        autoReturnFallbackTask?.cancel()
-        autoReturnFallbackTask = nil
-        if case .attempting = autoReturnState {
-            autoReturnState = .succeeded
-        }
+    /// Ends Live Activities no dictation owns, such as one a suspended or killed process left.
+    func endStaleLiveActivities() {
+        guard activeCapture == nil, phase != .recording, phase != .transcribing else { return }
+        liveActivity.endImmediately()
     }
 
-    // MARK: - Keyboard Launch & Auto-Return
+    // MARK: - Keyboard Launch
 
-    func handleKeyboardLaunch(
-        _ request: KeyboardLaunchRequest,
-        urlOpener: (@MainActor (URL) async -> Bool)? = nil
-    ) {
+    func handleKeyboardLaunch(_ request: KeyboardLaunchRequest) {
         if case .setup = request {
             return
         }
-        if let customOpener = urlOpener {
-            defaultURLOpener = customOpener
-        }
-        autoReturnFallbackTask?.cancel()
-        autoReturnState = .idle
+        // A language picked in the keyboard: prepare it before the handoff records.
+        followDictationLanguageSetting()
         handoffNotice = nil
-
-        if let appID = request.returnAppID {
-            setReturnAppID(appID)
-        }
 
         let currentTime = now()
         if request.isHandoffExpired(at: currentTime) {
@@ -418,8 +444,7 @@ final class DictationController {
             pendingHandoff = PendingKeyboardHandoff(
                 jobID: nil,
                 style: style,
-                requestedAt: currentTime,
-                attemptAutoReturn: false
+                requestedAt: currentTime
             )
             fulfillPendingHandoffOrPrepare()
             return
@@ -433,12 +458,11 @@ final class DictationController {
             pendingHandoff = PendingKeyboardHandoff(
                 jobID: nil,
                 style: style,
-                requestedAt: currentTime,
-                attemptAutoReturn: true
+                requestedAt: currentTime
             )
             fulfillPendingHandoffOrPrepare()
 
-        case .startRecording(let jobID, _, let requestedStyle, _):
+        case .startRecording(let jobID, _, let requestedStyle):
             guard !jobID.isEmpty, jobID != lastHandledLaunchJobID else { return }
             lastHandledLaunchJobID = jobID
             if let requestedStyle {
@@ -447,18 +471,10 @@ final class DictationController {
             pendingHandoff = PendingKeyboardHandoff(
                 jobID: jobID,
                 style: requestedStyle ?? style,
-                requestedAt: currentTime,
-                attemptAutoReturn: true
+                requestedAt: currentTime
             )
             fulfillPendingHandoffOrPrepare()
         }
-    }
-
-    func returnToHostApp(_ app: HostApp, remember: Bool = true) {
-        if remember {
-            setReturnAppID(app.id)
-        }
-        triggerAutoReturn(to: app)
     }
 
     private func fulfillPendingHandoffOrPrepare() {
@@ -469,8 +485,7 @@ final class DictationController {
             pendingHandoff = PendingKeyboardHandoff(
                 jobID: nil,
                 style: handoff.style,
-                requestedAt: now(),
-                attemptAutoReturn: false
+                requestedAt: now()
             )
         }
 
@@ -484,12 +499,11 @@ final class DictationController {
         }
     }
 
-    private func requestWarmSession(attemptAutoReturn: Bool) {
+    private func requestWarmSession() {
         pendingHandoff = PendingKeyboardHandoff(
             jobID: nil,
             style: style,
-            requestedAt: now(),
-            attemptAutoReturn: attemptAutoReturn
+            requestedAt: now()
         )
         fulfillPendingHandoffOrPrepare()
     }
@@ -507,12 +521,10 @@ final class DictationController {
                 startRecording(
                     keyboardJobID: jobID,
                     styleOverride: handoff?.style,
-                    copyToPasteboard: false,
-                    attemptAutoReturnOnStart: handoff?.attemptAutoReturn ?? false
+                    copyToPasteboard: false
                 )
             } else {
                 handoffNotice = "Timed out"
-                autoReturnState = .swipeFallback
             }
             return
         }
@@ -525,15 +537,13 @@ final class DictationController {
                     startRecording(
                         keyboardJobID: jobID,
                         styleOverride: handoff?.style,
-                        copyToPasteboard: false,
-                        attemptAutoReturnOnStart: handoff?.attemptAutoReturn ?? false
+                        copyToPasteboard: false
                     )
                     return
                 } else {
                     handoffNotice = "Timed out"
                 }
             }
-            maybeAutoReturnAfterActivation(allowed: handoff?.attemptAutoReturn ?? false)
             return
         }
 
@@ -561,8 +571,7 @@ final class DictationController {
                 self.startRecording(
                     keyboardJobID: jobID,
                     styleOverride: handoff?.style,
-                    copyToPasteboard: false,
-                    attemptAutoReturnOnStart: handoff?.attemptAutoReturn ?? false
+                    copyToPasteboard: false
                 )
                 return
             }
@@ -577,10 +586,9 @@ final class DictationController {
                 phase = .ready
                 startKeyboardSessionLoop()
                 publishKeyboardSnapshot()
-                maybeAutoReturnAfterActivation(allowed: handoff?.attemptAutoReturn ?? false)
             } catch {
                 audio.deactivateSession()
-                phase = .failed(error.localizedDescription)
+                phase = .failed(UserFacingError.message(for: error, context: .microphone))
                 publishKeyboardSnapshot()
             }
         }
@@ -597,41 +605,6 @@ final class DictationController {
         guard keyboardSessionEnabled, let seconds = warmDuration.seconds else { return }
         keyboardSessionExpiresAt = now() + seconds
         keyboardSessionRemaining = seconds
-    }
-
-    private func maybeAutoReturnAfterActivation(allowed: Bool) {
-        guard allowed else { return }
-        if let app = selectedReturnApp {
-            triggerAutoReturn(to: app)
-        } else {
-            autoReturnState = .swipeFallback
-        }
-    }
-
-    private func triggerAutoReturn(to app: HostApp) {
-        guard let url = app.url else {
-            autoReturnState = .swipeFallback
-            return
-        }
-        autoReturnFallbackTask?.cancel()
-        autoReturnState = .attempting(app)
-        let opener = defaultURLOpener
-
-        Task {
-            let opened = await opener(url)
-            guard case .attempting = self.autoReturnState else { return }
-            if !opened {
-                self.autoReturnState = .swipeFallback
-                return
-            }
-            self.autoReturnFallbackTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(950))
-                guard !Task.isCancelled, let self else { return }
-                if case .attempting = self.autoReturnState {
-                    self.autoReturnState = .swipeFallback
-                }
-            }
-        }
     }
 
     // MARK: - Model Preparation
@@ -660,6 +633,7 @@ final class DictationController {
                 guard self.modelPrepGeneration == prepGen else { return }
                 self.transcriber = candidate
                 self.transcriptionLanguage = await candidate.languageName
+                self.transcriptionLanguageID = await candidate.languageIdentifier
                 self.keyboardBridge.setModelInstalled(true)
                 self.isModelReady = true
                 self.phase = .ready
@@ -671,7 +645,7 @@ final class DictationController {
                 guard self.modelPrepGeneration == prepGen else { return }
                 self.keyboardBridge.setModelInstalled(ParakeetTranscriber.hasCachedModel)
                 self.pendingHandoff = nil
-                self.phase = .failed(error.localizedDescription)
+                self.phase = .failed(UserFacingError.message(for: error, context: .model))
                 self.publishKeyboardSnapshot()
             }
         }
@@ -679,9 +653,9 @@ final class DictationController {
 
     private static func defaultTranscriber() async -> any LocalTranscribing {
         if #available(iOS 26.0, *),
-           AppleSpeechTranscriber.isAvailable,
-           let locale = await AppleSpeechTranscriber.preferredLocale() {
-            return AppleSpeechTranscriber(locale: locale)
+           let language = await AppleSpeechTranscriber.preferredLanguage(),
+           AppleSpeechTranscriber.shouldUse(language) {
+            return AppleSpeechTranscriber(language: language)
         }
         return ParakeetTranscriber()
     }
@@ -691,8 +665,7 @@ final class DictationController {
     func startRecording(
         keyboardJobID: String? = nil,
         styleOverride: DictationStyle? = nil,
-        copyToPasteboard: Bool = false,
-        attemptAutoReturnOnStart: Bool = false
+        copyToPasteboard: Bool = false
     ) {
         guard activeCapture == nil else { return }
         if let keyboardJobID, keyboardJobID == activeKeyboardJobID {
@@ -711,7 +684,15 @@ final class DictationController {
         transcriptionTask = nil
         let effectiveStyle = styleOverride ?? style
         let usesCleanup = cleanupSettings.isEnabled
+        let language = transcriptionLanguageID
+        CleanupTagger.prepareIfEnabled(style: effectiveStyle, language: language)
         let vocabularyTerms = customVocabularySettings.activeTerms
+        let personalCorrections = learnedDictationCorrections()
+        let recognitionHints = DictationCorrections.recognitionHints(
+            vocabulary: vocabularyTerms,
+            corrections: personalCorrections
+        )
+        let sharesHeard = typingJournalSettings.isEnabled
 
         phase = .requestingPermission
         copied = false
@@ -753,25 +734,30 @@ final class DictationController {
                     style: effectiveStyle,
                     usesCleanup: usesCleanup,
                     vocabularyTerms: vocabularyTerms,
-                    copyToPasteboard: copyToPasteboard
+                    personalCorrections: personalCorrections,
+                    recognitionHints: recognitionHints,
+                    sharesHeard: sharesHeard,
+                    copyToPasteboard: copyToPasteboard,
+                    language: language
                 )
                 refreshWarmExpiry()
                 audioLevel = 0
                 loudnessDB = -120
                 recordingDuration = 0
                 phase = .recording
-                liveActivity.startRecording(startedAt: Date(timeIntervalSince1970: startedAt))
+                // Only the Action Button, Control Center, and Siri (the dictations that copy)
+                // get a Live Activity: the keyboard and the app show their own recording UI.
+                if copyToPasteboard {
+                    liveActivity.startRecording(startedAt: Date(timeIntervalSince1970: startedAt))
+                }
                 startMetering(for: captureGeneration)
                 publishKeyboardSnapshot()
-
-                if attemptAutoReturnOnStart {
-                    maybeAutoReturnAfterActivation(allowed: true)
-                }
             } catch {
                 try? fileManager.removeItem(at: captureURL)
                 activeKeyboardJobID = nil
-                keyboardMessage = keyboardJobID == nil ? nil : error.localizedDescription
-                phase = .failed(error.localizedDescription)
+                let message = UserFacingError.message(for: error, context: .microphone)
+                keyboardMessage = keyboardJobID == nil ? nil : message
+                phase = .failed(message)
                 restoreAudioAfterCapture()
                 publishKeyboardSnapshot()
             }
@@ -801,6 +787,7 @@ final class DictationController {
             liveActivity.endImmediately()
             restoreAudioAfterCapture()
             publishKeyboardSnapshot()
+            prepareDeferredLanguageIfNeeded()
             return
         }
 
@@ -816,26 +803,39 @@ final class DictationController {
             defer {
                 try? FileManager.default.removeItem(at: captureURL)
             }
+            let transcribeStarted = Date()
 
             do {
                 let rawText = try await activeTranscriber.transcribe(
                     captureURL,
-                    vocabulary: session.vocabularyTerms
+                    vocabulary: session.recognitionHints
                 )
                 guard let self, self.jobGeneration == captureGeneration, !Task.isCancelled else {
                     return
                 }
-                // Spelling runs before optional cleanup so cleanup sees the preferred
-                // words, then again after formatting because a style can lowercase a
-                // term or capitalize a sentence start ("iPhone" -> "IPhone").
-                let spelled = VocabularySpelling.apply(session.vocabularyTerms, to: rawText)
-                let text = await self.cleanedTranscriptIfEnabled(spelled, session: session)
+                // Learned fixes run first, on the words as heard. Spelling runs before
+                // optional cleanup so cleanup sees the preferred words, then again after
+                // formatting because a style can lowercase a term or capitalize a
+                // sentence start ("iPhone" -> "IPhone"); learned capitals get the same.
+                let corrected = DictationCorrections.apply(session.personalCorrections, to: rawText)
+                let spelled = VocabularySpelling.apply(session.vocabularyTerms, to: corrected)
+                let tagged = await CleanupTagger.cleanIfEnabled(spelled, style: session.style, language: session.language)
+                let cleaned = await self.cleanedTranscriptIfEnabled(tagged, session: session)
+                let translated = await DictationTranslator.translateIfEnabled(
+                    cleaned,
+                    source: Locale(identifier: session.language).language
+                )
+                let text = translated ?? cleaned
                 guard self.jobGeneration == captureGeneration, !Task.isCancelled else {
                     return
                 }
+                // A translation is formatted in the language it is now in.
+                let formatLanguage = translated == nil
+                    ? session.language
+                    : DictationTranslationSettings().targetLanguage
                 let formatted = VocabularySpelling.apply(
-                    session.vocabularyTerms,
-                    to: TranscriptFormatter.format(text, style: session.style)
+                    session.vocabularyTerms + DictationCorrections.spellings(session.personalCorrections),
+                    to: TranscriptFormatter.format(text, style: session.style, language: formatLanguage)
                 )
                 self.recordingDuration = 0
                 self.transcript = formatted
@@ -850,6 +850,24 @@ final class DictationController {
                 if keyboardJobID != nil {
                     self.keyboardResultID = UUID().uuidString
                     self.keyboardResult = formatted
+                    // A translation's words can't be compared with what was heard.
+                    self.keyboardResultHeard = session.sharesHeard && translated == nil ? rawText : nil
+                    self.keyboardResultStages = TypingLogSettings().isEnabled
+                        ? DictationStages(
+                            engine: self.engineName,
+                            language: self.transcriptionLanguage,
+                            style: session.style.rawValue,
+                            recordedMS: Int((finalDuration * 1000).rounded()),
+                            transcribeMS: Int((Date().timeIntervalSince(transcribeStarted) * 1000).rounded()),
+                            raw: rawText,
+                            fixed: corrected,
+                            spelled: spelled,
+                            tagged: CleanupTaggerSettings().isEnabled && session.style != .verbatim ? tagged : nil,
+                            cleaned: session.usesCleanup && session.style != .verbatim ? cleaned : nil,
+                            translated: translated,
+                            formatted: formatted
+                        )
+                        : nil
                     self.keyboardResultExpiresAt = self.now() + Self.resultDeliveryTTL
                     self.keyboardMessage = nil
                 }
@@ -857,6 +875,7 @@ final class DictationController {
                 self.refreshWarmExpiry()
                 self.phase = .ready
                 self.publishKeyboardSnapshot()
+                self.prepareDeferredLanguageIfNeeded()
             } catch {
                 guard !Task.isCancelled, let self, self.jobGeneration == captureGeneration else {
                     return
@@ -864,9 +883,19 @@ final class DictationController {
                 self.recordingDuration = 0
                 self.activeKeyboardJobID = nil
                 self.liveActivity.endImmediately()
-                self.keyboardMessage = keyboardJobID == nil ? nil : error.localizedDescription
-                self.phase = .failed(error.localizedDescription)
+                // Nothing was said: end quietly, as a capture too short to hold a word does.
+                if EmptyCapture.endsQuietly(error) {
+                    self.keyboardMessage = nil
+                    self.refreshWarmExpiry()
+                    self.phase = .ready
+                    self.publishKeyboardSnapshot()
+                    return
+                }
+                let message = UserFacingError.message(for: error, context: .transcription)
+                self.keyboardMessage = keyboardJobID == nil ? nil : message
+                self.phase = .failed(message)
                 self.publishKeyboardSnapshot()
+                self.prepareDeferredLanguageIfNeeded()
             }
         }
     }
@@ -880,7 +909,8 @@ final class DictationController {
               session.style != .verbatim,
               !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let cleaner,
-              cleaner.isAvailable else {
+              cleaner.isAvailable,
+              cleaner.supports(language: session.language) else {
             return rawText
         }
         return await cleaner.clean(rawText) ?? rawText
@@ -902,7 +932,7 @@ final class DictationController {
                 keyboardSessionEnabled = false
                 keyboardSessionRemaining = 0
                 keyboardSessionExpiresAt = 0
-                keyboardMessage = error.localizedDescription
+                keyboardMessage = UserFacingError.message(for: error, context: .microphone)
                 audio.deactivateSession()
             }
         } else {
@@ -962,6 +992,8 @@ final class DictationController {
 
                 // Never expire an in-flight recording or accepted transcription mid-work.
                 if self.phase != .recording && self.phase != .transcribing {
+                    // The keyboard's language switch writes the App Group; follow it.
+                    self.followDictationLanguageSetting()
                     let remaining = self.keyboardSessionExpiresAt - self.now()
                     if remaining <= 0 {
                         self.endWarmSession()
@@ -1031,6 +1063,8 @@ final class DictationController {
         if let expires = keyboardResultExpiresAt, expires <= currentTime {
             keyboardResultID = nil
             keyboardResult = nil
+            keyboardResultHeard = nil
+            keyboardResultStages = nil
             keyboardResultExpiresAt = nil
         }
 
@@ -1088,7 +1122,9 @@ final class DictationController {
                 resultID: keyboardResultID,
                 resultExpiresAt: keyboardResultExpiresAt,
                 transcript: keyboardResult,
-                message: failureMessage
+                message: failureMessage,
+                heard: keyboardResultHeard,
+                stages: keyboardResultStages
             )
         )
     }
@@ -1209,8 +1245,11 @@ final class DictationController {
                 }
                 return transcript
             }
+            followDictationLanguageSetting()
             if phase == .modelRequired || isFailedPhase {
                 prepareModel()
+            }
+            if phase == .preparingModel {
                 try? await waitUntilReady(timeoutSeconds: 10)
             }
             guard phase == .ready else { return nil }
@@ -1234,7 +1273,7 @@ final class DictationController {
                 if warmDuration == .off {
                     setWarmDuration(.fifteenMinutes)
                 }
-                requestWarmSession(attemptAutoReturn: false)
+                requestWarmSession()
             }
             return nil
         }
@@ -1263,11 +1302,12 @@ final class DictationController {
         let scene = args[flagIndex + 1]
         controller.engineName = "Apple Speech"
         controller.transcriptionLanguage = "English"
+        controller.transcriptionLanguageID = "en-US"
         controller.keyboardBridge.setModelInstalled(true)
         controller.isModelReady = true
 
         switch scene {
-        case "setup":
+        case "setup", _ where scene.hasPrefix("onboarding-"):
             controller.phase = .ready
             controller.warmDuration = .fifteenMinutes
             controller.keyboardSessionEnabled = false
@@ -1284,7 +1324,6 @@ final class DictationController {
             controller.keyboardSessionEnabled = true
             controller.keyboardSessionRemaining = 14 * 60 + 42
             controller.keyboardSessionExpiresAt = Date().timeIntervalSince1970 + 14 * 60 + 42
-            controller.setReturnAppID("messages")
             controller.transcript = "Meet at ten on Thursday and bring the updated design notes."
 
         case "recording":
@@ -1309,7 +1348,6 @@ final class DictationController {
             controller.recordingDuration = 3.2
             controller.keyboardSessionEnabled = true
             controller.keyboardSessionRemaining = 14 * 60 + 57
-            controller.autoReturnState = .swipeFallback
             Task { @MainActor in
                 let start = Date().timeIntervalSince1970 - 3.0
                 var simTime: Float = 0.0
@@ -1328,7 +1366,6 @@ final class DictationController {
             controller.recordingDuration = 0.0
             controller.keyboardSessionEnabled = true
             controller.keyboardSessionRemaining = 14 * 60 + 58
-            controller.autoReturnState = .swipeFallback
             Task { @MainActor in
                 let boot = Date().timeIntervalSince1970
                 var simTime: Float = 0.0
@@ -1361,22 +1398,12 @@ final class DictationController {
                 }
             }
 
-        case "handoff-returning":
-            controller.phase = .recording
-            controller.audioLevel = 0.62
-            controller.recordingDuration = 1.1
-            controller.keyboardSessionEnabled = true
-            controller.keyboardSessionRemaining = 14 * 60 + 59
-            controller.setReturnAppID("claude")
-            controller.autoReturnState = .attempting(HostApp(id: "claude", name: "Claude", schemeURL: "claude://"))
-
         case "hosted-keyboard-warm":
             controller.phase = .ready
             controller.warmDuration = .fifteenMinutes
             controller.keyboardSessionEnabled = true
             controller.keyboardSessionRemaining = 14 * 60 + 42
             controller.keyboardSessionExpiresAt = Date().timeIntervalSince1970 + 14 * 60 + 42
-            controller.setReturnAppID("messages")
             Task { @MainActor in
                 while !Task.isCancelled {
                     let t = Date().timeIntervalSince1970
